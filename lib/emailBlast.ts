@@ -62,6 +62,15 @@ export function fillPlaceholders(text: string, values: { customerName: string; a
   return text.replace(/\{\{\s*customer_name\s*\}\}/gi, customer).replace(/\{\{\s*account_name\s*\}\}/gi, account);
 }
 
+/**
+ * Text still in [BRACKETS] (a template's "[DATE]", "[YOUR MESSAGE]"…), to be
+ * filled in before sending: each one once, as written. Empty when none is left.
+ */
+export function leftoverBrackets(...texts: string[]): string[] {
+  const found = texts.flatMap((value) => value.match(/\[[^[\]\n]{1,60}\]/g) ?? []);
+  return [...new Set(found)];
+}
+
 /** The first name of a contact ("Maria Lopez" -> "Maria"); "" when none. */
 export function firstNameOf(name: string): string {
   const first = name.trim().split(/[\s,/&]+/)[0] ?? "";

@@ -55,6 +55,7 @@ import {
   SUBJECT_MAX,
   blastKindText,
   blastProgressText,
+  leftoverBrackets,
   sizeText,
   type BlastAttachment,
   type BlastAudience,
@@ -714,12 +715,24 @@ function ConfirmStep({
   const roomToday = preview?.todayLeft === null || !preview ? count : Math.max(0, preview.todayLeft - preview.alreadyQueued);
   const now = Math.min(count, roomToday);
   const later = count - now;
+  // A template's [DATE], [WEATHER], [YOUR MESSAGE]… still not filled in.
+  const brackets = leftoverBrackets(draft.subject, draft.body);
 
   return (
     <div className="ui-stack">
       <h2 className="ui-strong" style={{ fontSize: 22, margin: 0 }}>
         3. Check and send
       </h2>
+      {brackets.length ? (
+        <div
+          role="alert"
+          style={{ background: "#fef3c7", border: "2px solid #d97706", borderRadius: 12, padding: "12px 14px", color: "#78350f", fontSize: 17 }}
+        >
+          <strong>⚠️ Fill these in before sending:</strong> {brackets.join(", ")}
+          <br />
+          Customers would see them exactly like that. Tap <strong>Back</strong> twice to fix the message.
+        </div>
+      ) : null}
       {error ? <ErrorBox title="Not sent" text={error} /> : null}
       {!preview && !error ? <SkeletonList rows={3} /> : null}
       {preview ? (
@@ -789,7 +802,11 @@ function ConfirmStep({
               ) : null}
               <div className="ui-actions-row">
                 <BigButton busy={sending} busyLabel="Sending…" disabled={count === 0} onClick={() => void send()}>
-                  {count === 1 ? "Yes, send to 1 account" : `Yes, send to ${count} accounts`}
+                  {brackets.length
+                    ? `Send anyway, with ${brackets.join(", ")} (${count})`
+                    : count === 1
+                      ? "Yes, send to 1 account"
+                      : `Yes, send to ${count} accounts`}
                 </BigButton>
                 <BigButton kind="second" disabled={sending} onClick={onBack}>
                   Back
