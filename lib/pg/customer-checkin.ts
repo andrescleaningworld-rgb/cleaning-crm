@@ -6,7 +6,9 @@
 // (Check-ins page). Each press is a batch:
 //   previewCheckins()     who will get it and who is skipped, and why
 //   sendCheckins()        writes one 'queued' row per account, then sends
-//                         them, at most CHECKIN_DAILY_LIMIT a day
+//                         them, within the daily total shared with the
+//                         Email Blast (lib/pg/email-daily-limit.ts; never
+//                         more than CHECKIN_DAILY_LIMIT check-ins a day)
 //   sendQueuedCheckins()  sends what is still queued (the daily job, and the
 //                         end of each send): the rest of a big send goes over
 //                         the next days by itself
@@ -49,8 +51,8 @@ import { managerSquareFinder, paperSquare, pinOnce, putPaperBackUp, takeDownPape
 import { notifyBoardSquare } from "@/lib/pg/board-sms";
 import { complaintOpenSql } from "@/lib/pg/complaint-changes";
 import { checkinOpenUrl, checkinToken, checkinUrl } from "@/lib/checkinLink";
+import { checkinRoomToday } from "@/lib/pg/email-daily-limit";
 import {
-  CHECKIN_DAILY_LIMIT,
   BILLING_ONLY_REASON,
   CHECKIN_REPEAT_DAYS,
   CHECKIN_TEST_EMAIL,
@@ -269,16 +271,6 @@ function skipReason(c: Candidate): string {
   return "";
 }
 
-/** How many check-in emails went today (New York day): sent and failed both used the provider. */
-async function sentToday(): Promise<number> {
-  const rows = (await getSql()`
-    SELECT count(*)::int AS n FROM customer_checkins
-    WHERE status IN ('sent', 'failed') AND sent_at IS NOT NULL
-      AND (sent_at AT TIME ZONE 'America/New_York')::date = (now() AT TIME ZONE 'America/New_York')::date
-  `) as { n: number }[];
-  return rows[0]?.n ?? 0;
-}
-
 async function queuedCount(): Promise<number> {
   const rows = (await getSql()`SELECT count(*)::int AS n FROM customer_checkins WHERE status = 'queued'`) as { n: number }[];
   return rows[0]?.n ?? 0;
@@ -309,7 +301,7 @@ export async function previewCheckins(accountIds: string[], origin: string): Pro
     else willSend.push({ accountId: c.id, accountName: c.account_name, email: firstEmail(c.email) });
   }
   const first = list.find((c) => !skipReason(c));
-  const [today, alreadyQueued] = await Promise.all([sentToday(), queuedCount()]);
+  const [room, alreadyQueued] = await Promise.all([checkinRoomToday(), queuedCount()]);
   const sample = first
     ? {
         accountName: first.account_name,
@@ -323,7 +315,7 @@ export async function previewCheckins(accountIds: string[], origin: string): Pro
         }),
       }
     : null;
-  return { willSend, skipped, todayLeft: Math.max(0, CHECKIN_DAILY_LIMIT - today), alreadyQueued, sample: sample ? { accountName: sample.accountName, to: sample.to, subject: sample.subject, html: sample.html } : null };
+  return { willSend, skipped, todayLeft: room, alreadyQueued, sample: sample ? { accountName: sample.accountName, to: sample.to, subject: sample.subject, html: sample.html } : null };
 }
 
 export type CheckinSendResult = { batchId: number; queued: number; sent: number; failed: number; skipped: number; stillQueued: number };
@@ -383,7 +375,8 @@ export async function sendQueuedCheckins(origin: string, budgetMs = RUN_BUDGET_M
   if (!(await checkinReady())) return { sent: 0, failed: 0, skipped: 0, stillQueued: 0 };
   const sql = getSql();
   const started = Date.now();
-  let left = Math.max(0, CHECKIN_DAILY_LIMIT - (await sentToday()));
+  // One daily total with the Email Blast (lib/pg/email-daily-limit.ts): never past Resend's 100 a day.
+  let left = await checkinRoomToday();
   let sent = 0;
   let failed = 0;
   let skipped = 0;

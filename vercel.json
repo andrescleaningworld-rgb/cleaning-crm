@@ -27,6 +27,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/cron/email-blast",
+      "schedule": "30 13 * * *"
+    },
+    {
       "path": "/api/cron/cw-now-shifts",
       "schedule": "*/15 * * * *"
     }

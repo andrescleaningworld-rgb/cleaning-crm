@@ -110,6 +110,9 @@ const PUBLIC_PATHS = [
   // customer with no login. The page checks its signed link itself
   // (lib/checkinLink.ts).
   "/checkin",
+  // The Email Blast's Unsubscribe link: opened by the customer with no
+  // login. The page checks its signed link itself (lib/blastLink.ts).
+  "/unsubscribe",
 ];
 
 // Dedicated, single-purpose subcontractor endpoints (no mixed login action

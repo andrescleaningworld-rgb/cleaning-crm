@@ -58,6 +58,14 @@ export type CustomerComplaintLoopSetting = { on: boolean };
 /** CW Now: how long after a shift ends a checklist may still come in before the "no checklist" pin. */
 export type CrewShiftsSetting = { missedHours: number };
 
+/**
+ * One daily total for Email Blast and check-in emails together
+ * (lib/pg/email-daily-limit.ts); the rest wait for the next days.
+ * limitOn false = no limit for blasts (a paid Resend plan); check-ins then
+ * keep their own 90 a day.
+ */
+export type EmailBlastSetting = { limitOn: boolean; dailyLimit: number };
+
 export type FeatureSettings = {
   subInsurancePortal: SubInsurancePortalSetting;
   atRisk: AtRiskSetting;
@@ -68,6 +76,7 @@ export type FeatureSettings = {
   complaintClock: ComplaintClockSetting;
   customerComplaintLoop: CustomerComplaintLoopSetting;
   crewShifts: CrewShiftsSetting;
+  emailBlast: EmailBlastSetting;
 };
 
 export type FeatureSettingKey = keyof FeatureSettings;
@@ -95,6 +104,8 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   // Customers see this: off until the owner turns it on in Settings.
   customerComplaintLoop: { on: false },
   crewShifts: { missedHours: 2 },
+  // Resend free plan: 100 a day for every email the CRM sends; 90 leaves room for the rest.
+  emailBlast: { limitOn: true, dailyLimit: 90 },
 };
 
 export const FEATURE_SETTING_KEYS = Object.keys(DEFAULT_FEATURE_SETTINGS) as FeatureSettingKey[];

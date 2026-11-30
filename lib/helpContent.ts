@@ -1017,6 +1017,21 @@ const en: StaffHelpContent = {
       tip: "Nothing is sent by itself. 90 go out a day; the rest go over the next days. Needs attention (and OK with a comment) puts a paper in the manager's square. The **History** tab shows every send and every answer.",
     },
     {
+      id: "office-email-blast",
+      group: "office",
+      page: "Email Blast",
+      title: "Send one email to many accounts",
+      steps: [
+        "Open **Email Blast** and tap **New blast**. Start **Blank** or pick a template (like **First Call announcement**).",
+        "Pick the type. **Promotion** (offers, news): has an Unsubscribe link and skips anyone who unsubscribed. **Service notice** (holidays, closures, policy changes): goes to everyone picked, no Unsubscribe link.",
+        "Write the subject and message. **{{customer_name}}** and **{{account_name}}** fill in for each account. Attach a PDF or picture if you need to.",
+        "Pick who gets it: **All active accounts**, **By manager**, **A saved list** or **Pick accounts**. Tap **Send test to me** to see it in your inbox first.",
+        "Tap **Next: check and send**. Read \"This will email X accounts. Send?\" and tap **Yes, send**.",
+      ],
+      tip: "Templates tab: save, edit, duplicate or delete emails you send often. Blasts and check-ins share one daily limit (90 to start, in Settings → **Reminders & check-ins**); the rest go out by themselves over the next days. The **History** tab shows each blast's progress.",
+      link: { href: "/email-blast", label: "Open Email Blast" },
+    },
+    {
       id: "settings-portal",
       group: "settings",
       page: "Settings",
@@ -2026,6 +2041,21 @@ const es: StaffHelpContent = {
         "El cliente toca 😀 Great, 😐 OK o 😟 Needs attention. Sin login.",
       ],
       tip: "Nada se envía solo. Salen 90 al día; el resto sale en los días siguientes. Needs attention (y OK con comentario) pone un papel en el cuadro del gerente. La pestaña **History** muestra cada envío y cada respuesta.",
+    },
+    {
+      id: "office-email-blast",
+      group: "office",
+      page: "Email Blast",
+      title: "Enviar un email a muchas cuentas",
+      steps: [
+        "Abre **Email Blast** y toca **New blast**. Empieza en **Blank** o elige una plantilla (como **First Call announcement**).",
+        "Elige el tipo. **Promotion** (ofertas, noticias): lleva el enlace Unsubscribe y se salta a quien se dio de baja. **Service notice** (feriados, cierres, cambios de reglas): va a todos los elegidos, sin enlace Unsubscribe.",
+        "Escribe el asunto y el mensaje. **{{customer_name}}** y **{{account_name}}** se llenan para cada cuenta. Adjunta un PDF o una foto si hace falta.",
+        "Elige quién lo recibe: **All active accounts**, **By manager**, **A saved list** o **Pick accounts**. Toca **Send test to me** para verlo primero en tu correo.",
+        "Toca **Next: check and send**. Lee \"This will email X accounts. Send?\" y toca **Yes, send**.",
+      ],
+      tip: "Pestaña Templates: guarda, edita, duplica o borra los emails que mandas seguido. Los blasts y los check-ins comparten un solo límite diario (90 al empezar, en Settings → **Reminders & check-ins**); el resto sale solo en los días siguientes. La pestaña **History** muestra el avance de cada blast.",
+      link: { href: "/email-blast", label: "Abrir Email Blast" },
     },
     {
       id: "settings-portal",

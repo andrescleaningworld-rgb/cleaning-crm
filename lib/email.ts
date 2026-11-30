@@ -46,6 +46,8 @@ type Outgoing = {
   html: string;
   replyTo?: string;
   attachments?: EmailAttachment[];
+  /** Extra mail headers (the Email Blast's List-Unsubscribe). Left out: none. */
+  headers?: Record<string, string>;
 };
 
 function provider(): "resend" | "gmail" {
@@ -156,6 +158,7 @@ async function deliver(input: Outgoing): Promise<boolean> {
       replyTo,
       ...(cc ? { cc } : {}),
       ...(attachments ? { attachments } : {}),
+      ...(input.headers ? { headers: input.headers } : {}),
     });
     if (result.error) {
       const name = (result.error as { name?: string }).name;
@@ -176,6 +179,7 @@ async function deliver(input: Outgoing): Promise<boolean> {
     replyTo,
     ...(cc ? { cc: cc.join(", ") } : {}),
     ...(attachments ? { attachments } : {}),
+    ...(input.headers ? { headers: input.headers } : {}),
   });
   return true;
 }
@@ -216,9 +220,92 @@ export async function sendHtmlEmail(input: {
   attachments?: EmailAttachment[];
   /** Write it to the Email log (type, account, sub, who sent it). */
   log?: EmailLogMeta;
+  /** Extra mail headers (the Email Blast's List-Unsubscribe). */
+  headers?: Record<string, string>;
 }): Promise<boolean> {
-  const outgoing: Outgoing = { to: input.to, cc: input.cc, subject: input.subject, text: input.text, html: input.html, replyTo: input.replyTo, attachments: input.attachments };
+  const outgoing: Outgoing = { to: input.to, cc: input.cc, subject: input.subject, text: input.text, html: input.html, replyTo: input.replyTo, attachments: input.attachments, headers: input.headers };
   return logged(input.log, outgoing, () => deliver(outgoing));
+}
+
+/** Resend's batch API takes at most this many emails in one call. */
+export const EMAIL_BATCH_MAX = 100;
+
+export type BatchEmail = {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  replyTo?: string;
+  headers?: Record<string, string>;
+  log?: EmailLogMeta;
+};
+
+export type BatchResult = { ok: boolean; id: string; error: string };
+
+/**
+ * Many separate emails (one person each) in one go: the Email Blast. On
+ * Resend it is one batch call per 100 (Resend's batch API takes no
+ * attachments: an email with one goes through sendHtmlEmail instead). On
+ * Gmail, or with OUTBOUND_DRY_RUN, they go one by one. Each email is written
+ * to the Email log as sent or failed. Returns, in the same order, whether
+ * each went, with Resend's id or the error. A provider error never throws:
+ * it comes back on each email of that call.
+ */
+export async function sendHtmlEmailBatch(emails: BatchEmail[]): Promise<BatchResult[]> {
+  const out: BatchResult[] = [];
+  const apiKey = process.env.RESEND_API_KEY;
+  if (isOutboundDryRun() || provider() !== "resend" || !apiKey) {
+    for (const email of emails) {
+      try {
+        const sent = await sendHtmlEmail({ to: [email.to], subject: email.subject, text: email.text, html: email.html, replyTo: email.replyTo, headers: email.headers, log: email.log });
+        out.push({ ok: sent, id: "", error: sent ? "" : "Email is not set up on this server." });
+      } catch (error) {
+        out.push({ ok: false, id: "", error: error instanceof Error ? error.message : "The email did not go." });
+      }
+    }
+    return out;
+  }
+  const resend = new Resend(apiKey);
+  for (let start = 0; start < emails.length; start += EMAIL_BATCH_MAX) {
+    const chunk = emails.slice(start, start + EMAIL_BATCH_MAX);
+    let ids: string[] = [];
+    let error = "";
+    try {
+      const result = await resend.batch.send(
+        chunk.map((email) => ({
+          from: resendFrom(),
+          to: [email.to],
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+          replyTo: email.replyTo?.trim() || DEFAULT_REPLY_TO,
+          ...(email.headers ? { headers: email.headers } : {}),
+        }))
+      );
+      if (result.error) {
+        const name = (result.error as { name?: string }).name;
+        error = `Resend rejected the send${name ? ` (${name})` : ""}: ${result.error.message}`;
+      } else {
+        ids = (result.data?.data ?? []).map((row) => row.id);
+      }
+    } catch (sendError) {
+      error = sendError instanceof Error ? sendError.message : "The email did not go.";
+    }
+    if (error) console.error(`[email] batch of ${chunk.length} failed:`, error);
+    for (const [index, email] of chunk.entries()) {
+      out.push({ ok: !error, id: ids[index] ?? "", error });
+      await logEmail({
+        ...(email.log ?? { type: "Email", sentBy: "System" }),
+        to: [email.to],
+        subject: email.subject,
+        html: email.html,
+        text: email.text,
+        status: error ? "failed" : "sent",
+        error,
+      }).catch(() => undefined);
+    }
+  }
+  return out;
 }
 
 // One notice to one person on the team (the Account Updates "notify" email).

@@ -215,4 +215,66 @@ function CustomerComplaintLoopSection({ settings, canEdit, save }: SectionProps)
   );
 }
 
-export const SECTIONS: ((props: SectionProps) => ReactNode)[] = [InsuranceSection, AtRiskSection, CrewShiftsSection, ComplaintClockSection, CustomerComplaintLoopSection, CheckinSection];
+// The Email Blast's daily limit (lib/pg/email-blast.ts). Resend's free plan
+// sends 100 a day for the whole CRM; 90 leaves room for the rest.
+function EmailBlastSection({ settings, canEdit, save }: SectionProps) {
+  const [limit, setLimit] = useState(settings.emailBlast.dailyLimit);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- follow the saved value once it loads
+  useEffect(() => setLimit(settings.emailBlast.dailyLimit), [settings.emailBlast.dailyLimit]);
+  const on = settings.emailBlast.limitOn;
+  return (
+    <Card title="📣 Email Blast">
+      <div className="ui-stack">
+        <p className="ui-card-text">
+          Blasts are sent from the{" "}
+          <Link className="ui-link" href="/email-blast">
+            Email Blast
+          </Link>{" "}
+          page. Our email service (Resend, free plan) sends at most 100 emails a day for the whole CRM. This limit is ONE total for blasts and check-ins
+          together. Emails over it wait and go out by themselves over the next days.
+        </p>
+        <Switch
+          label="Daily limit"
+          text="Turn off only after upgrading Resend to a paid plan."
+          on={on}
+          canEdit={canEdit}
+          onChange={(next) => void save("emailBlast", { limitOn: next, dailyLimit: limit })}
+        />
+        {on ? (
+          <label className="ui-stack" style={{ gap: 4 }}>
+            <span className="ui-strong">Emails a day</span>
+            <input
+              type="number"
+              min={1}
+              max={10000}
+              inputMode="numeric"
+              className="ui-input"
+              disabled={!canEdit}
+              value={limit}
+              onChange={(e) => setLimit(Math.max(0, Math.round(Number(e.target.value) || 0)))}
+              style={{ maxWidth: 160, fontSize: 20 }}
+            />
+          </label>
+        ) : null}
+        <p className="ui-muted">Start: on, {DEFAULT_FEATURE_SETTINGS.emailBlast.dailyLimit} a day.</p>
+        {on ? (
+          <div className="ui-actions-row">
+            <BigButton disabled={!canEdit || limit < 1} onClick={() => void save("emailBlast", { limitOn: true, dailyLimit: limit })}>
+              Save
+            </BigButton>
+          </div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+export const SECTIONS: ((props: SectionProps) => ReactNode)[] = [
+  InsuranceSection,
+  AtRiskSection,
+  CrewShiftsSection,
+  ComplaintClockSection,
+  CustomerComplaintLoopSection,
+  CheckinSection,
+  EmailBlastSection,
+];

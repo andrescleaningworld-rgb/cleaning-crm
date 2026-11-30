@@ -63,6 +63,8 @@ const ADMIN_GROUPS: NavGroup[] = [
       { href: "/portal-requests", label: "Portal Requests", icon: "portal" },
       { href: "/notifications", label: "Notifications", icon: "bell" },
       { href: "/email-log", label: "Email log", icon: "mail" },
+      // One email (and a flyer) to many accounts: promotions and service notices.
+      { href: "/email-blast", label: "Email Blast", icon: "mail" },
     ],
   },
 ];
