@@ -39,6 +39,8 @@ import { emptyPlan, planIsEmpty, planProblems, type SchedulePlan } from "@/lib/s
 import { DraftNotice, useFormDraft } from "@/app/components/form-draft";
 import { accountFieldsFromPlan } from "@/lib/plan-account-fields";
 import { FLOW_STATUS } from "@/lib/accountFlow";
+import CompanyCamPicker, { copyKeptPhotos, type CompanyCamChoice } from "@/app/components/companycam-picker";
+import type { ScheduleFrequency } from "@/lib/scheduleRecurrence";
 
 /** What a Markate estimate fills in (GET /api/markate?estimate=<id>). */
 type MarkatePrefill = {
@@ -51,10 +53,25 @@ type MarkatePrefill = {
   zip: string;
   latitude: string;
   longitude: string;
+  addressFrom: "job location" | "customer" | "";
+  billingAddress: string;
   contactName: string;
   phone: string;
   email: string;
+  /** Before tax. */
   price: string;
+  /** "" = left empty on purpose (frequencyNote says why). */
+  frequency: ScheduleFrequency | "";
+  daysPerWeek: number;
+  frequencyNote: string;
+  frequencyFound: string[];
+  scopeOfWork: string;
+  /** The customer record's Comments: internal Notes, never Notes for Sub. */
+  notes: string;
+  estimateNumber: string;
+  estimateDate: string;
+  hasPdf: boolean;
+  customerFresh: boolean;
   estimateUrl: string;
   estimateName: string;
 };
@@ -88,6 +105,10 @@ type AccountForm = {
   scopeOfWork: string;
   notes: string;
   checklistNeeded: string;
+  /** From a Markate estimate (migration 096): kept on the account. */
+  billingAddress: string;
+  estimateNumber: string;
+  estimateDate: string;
 };
 
 
@@ -158,6 +179,9 @@ const emptyForm: AccountForm = {
   scopeOfWork: "",
   notes: "",
   checklistNeeded: "No",
+  billingAddress: "",
+  estimateNumber: "",
+  estimateDate: "",
 };
 
 function cleanText(value: unknown) {
@@ -322,6 +346,11 @@ export default function NewAccountPage() {
   const [newCustomer, setNewCustomer] = useState(true);
   // Filled from a Markate estimate: its id and the estimate link saved when no file is chosen.
   const [markate, setMarkate] = useState<MarkatePrefill | null>(null);
+  // A Markate estimate that did not load or was used already (shown at the top, not as a save error).
+  const [markateProblem, setMarkateProblem] = useState("");
+  // The CompanyCam project and the photos kept (copied onto the account on Save).
+  const [companyCam, setCompanyCam] = useState<CompanyCamChoice | null>(null);
+  const [savingNote, setSavingNote] = useState("");
   const [estimateFile, setEstimateFile] = useState<File | null>(null);
   // The old forms' drafts move here before this form's draft is read (once).
   useState(() => {
@@ -365,7 +394,7 @@ export default function NewAccountPage() {
     { newCustomer, form, portalAccess, extraContacts, schedulePlan },
     {
       // From a Markate estimate: once the estimate has filled the form in.
-      ready: !markateId || markate !== null || error !== "",
+      ready: !markateId || markate !== null || markateProblem !== "",
       onRestore: (kept) => {
         setNewCustomer(forceNew ? true : kept.newCustomer !== false);
         setForm(kept.form);
@@ -383,15 +412,17 @@ export default function NewAccountPage() {
       .then((data: { success?: boolean; prefill?: MarkatePrefill; error?: string }) => {
         const filled = data.prefill;
         if (!data.success || !filled) {
-          setError(data.error || "The Markate estimate did not load. Type the details in.");
+          setMarkateProblem(data.error || "The Markate estimate did not load. Type the details in.");
           return;
         }
-        if (!filled.waiting) setError("This Markate estimate was already started or skipped. Saving makes another account.");
+        if (!filled.waiting) setMarkateProblem("This Markate estimate was already started or skipped. If it was started, Save is refused: open that account instead.");
         setMarkate(filled);
+        // The full address in the one box, as the address search would put it.
+        const fullAddress = [filled.address, filled.city, [filled.state, filled.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
         setForm((current) => ({
           ...current,
           accountName: filled.accountName,
-          address: filled.address,
+          address: fullAddress,
           city: filled.city,
           state: filled.state,
           zip: filled.zip,
@@ -401,9 +432,16 @@ export default function NewAccountPage() {
           contactName: filled.contactName,
           phone: filled.phone,
           email: filled.email,
+          scopeOfWork: filled.scopeOfWork,
+          notes: filled.notes,
+          billingAddress: filled.billingAddress,
+          estimateNumber: filled.estimateNumber,
+          estimateDate: filled.estimateDate,
         }));
+        // How often: only when the estimate says it clearly (never a guess). Days and time are left to pick.
+        if (filled.frequency) setSchedulePlan({ ...emptyPlan(), frequency: filled.frequency });
       })
-      .catch(() => setError("The Markate estimate did not load. Type the details in."));
+      .catch(() => setMarkateProblem("The Markate estimate did not load. Type the details in."));
   }, [markateId]);
 
   useEffect(() => {
@@ -516,11 +554,24 @@ export default function NewAccountPage() {
         if (!uploaded.ok || !data.success || !data.url) throw new Error(data.error || "The estimate did not upload. Try again.");
         estimateUrl = data.url;
         estimateName = data.name ?? estimateFile.name;
-      } else if (markate?.estimateUrl) {
-        // No file chosen: the Markate estimate's own link is the estimate.
-        estimateUrl = markate.estimateUrl;
-        estimateName = markate.estimateName;
+      } else if (markate) {
+        // No file chosen: the estimate's PDF from Markate when it gives one, else the Markate estimate's own link.
+        if (markate.hasPdf) {
+          setSavingNote("Getting the estimate PDF from Markate…");
+          const got = (await fetch("/api/markate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "estimatePdf", id: markate.id }) })
+            .then((response) => response.json())
+            .catch(() => ({}))) as { pdf?: { url: string; name: string } | null };
+          if (got.pdf?.url) {
+            estimateUrl = got.pdf.url;
+            estimateName = got.pdf.name;
+          }
+        }
+        if (!estimateUrl && markate.estimateUrl) {
+          estimateUrl = markate.estimateUrl;
+          estimateName = markate.estimateName;
+        }
       }
+      setSavingNote("Saving the account…");
 
       const response = await fetch("/api/account-flow", {
         method: "POST",
@@ -551,6 +602,13 @@ export default function NewAccountPage() {
           hasKey: form.hasKey,
           alarmCode: form.alarmCode,
           keyAlarmAccessInfo: form.keyAlarmAccessInfo,
+          // The office's internal Notes (never Notes for Sub).
+          notes: form.notes,
+          billingAddress: form.billingAddress.trim(),
+          estimateNumber: form.estimateNumber.trim(),
+          estimateDate: form.estimateDate,
+          // Made from this Markate estimate: it leaves the From Markate list (and the Board's New accepted square) on the server, once.
+          markateEstimateId: markate?.id ?? "",
         }),
       });
       const data = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string; accountId?: string };
@@ -558,18 +616,22 @@ export default function NewAccountPage() {
       // The contacts after the main one. The account is saved either way.
       const contactsFailed = await saveExtraContacts(data.accountId, extraContacts);
       draft.clear();
-      // Made from a Markate estimate: it leaves the From Markate list (and the Board's New accepted square).
-      if (markate?.waiting) {
-        await fetch("/api/markate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "started", id: markate.id, accountId: data.accountId }) }).catch(() => undefined);
+      // The CompanyCam photos kept on the form, copied into our storage on the account. The account is saved either way.
+      let photosFailed = 0;
+      if (companyCam) {
+        setSavingNote(companyCam.keptPhotoIds.length > 0 ? `Copying ${companyCam.keptPhotoIds.length} CompanyCam photos…` : "Linking the CompanyCam project…");
+        photosFailed = await copyKeptPhotos(data.accountId, name, companyCam, (done, total) => setSavingNote(`Copying CompanyCam photos… ${done} of ${total}`));
       }
-      showToast(
-        contactsFailed ? `Saved and pinned. ${contactsFailed} contact${contactsFailed === 1 ? "" : "s"} did not save: add ${contactsFailed === 1 ? "it" : "them"} on Edit Account.` : "Saved and pinned ✓",
-        contactsFailed ? "bad" : "good"
-      );
+      const problems = [
+        contactsFailed ? `${contactsFailed} contact${contactsFailed === 1 ? "" : "s"} did not save: add ${contactsFailed === 1 ? "it" : "them"} on Edit Account` : "",
+        photosFailed ? `${photosFailed} CompanyCam photo${photosFailed === 1 ? "" : "s"} did not copy: add ${photosFailed === 1 ? "it" : "them"} on the Photos page` : "",
+      ].filter(Boolean);
+      showToast(problems.length > 0 ? `Saved and pinned. ${problems.join(". ")}.` : "Saved and pinned ✓", problems.length > 0 ? "bad" : "good");
       router.push(`/accounts/${encodeURIComponent(data.accountId)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The account was not saved. Try again.");
       setSaving(false);
+      setSavingNote("");
     }
   }
 
@@ -739,7 +801,19 @@ export default function NewAccountPage() {
           },
         ]}
       />
+      {markate ? (
+        <p className="ui-card-text" role="status" style={{ margin: 0, padding: "10px 14px", borderRadius: 10, background: "var(--ui-line-soft)" }}>
+          Filled in from Markate estimate {markate.estimateNumber || markate.estimateName}, check before saving.
+          {markate.customerFresh ? "" : " (Markate did not answer just now: the contact details are from when the estimate came in.)"}
+        </p>
+      ) : null}
+      {markateProblem ? <ErrorBox title="Markate estimate" text={markateProblem} /> : null}
       {error ? <ErrorBox title="The account was not saved." text={error} /> : null}
+      {saving && savingNote ? (
+        <p className="ui-muted" role="status" style={{ margin: 0 }}>
+          {savingNote}
+        </p>
+      ) : null}
       <DraftNotice draft={draft} />
 
       <form id="new-account-form" onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -833,9 +907,22 @@ export default function NewAccountPage() {
           disabled={saving}
           note={
             newCustomer ? (
-              <p className="ui-hint" style={{ margin: 0 }}>
-                The days and time are kept on the account. The sub&apos;s schedule is made from them when the sub says Yes.
-              </p>
+              <>
+                {markate && !schedulePlan.frequency && markate.frequencyNote ? (
+                  <p className="ui-field-error" role="alert" style={{ margin: 0 }}>
+                    {markate.frequencyNote}
+                    {markate.frequencyFound.length > 0 ? ` The estimate says: ${markate.frequencyFound.map((words) => `"${words}"`).join(", ")}.` : ""}
+                  </p>
+                ) : null}
+                {markate?.frequency && schedulePlan.frequency === markate.frequency && markate.daysPerWeek > 0 ? (
+                  <p className="ui-hint" style={{ margin: 0 }}>
+                    The estimate says {markate.daysPerWeek}x per week: pick {markate.daysPerWeek === 1 ? "the day" : `${markate.daysPerWeek} days`}.
+                  </p>
+                ) : null}
+                <p className="ui-hint" style={{ margin: 0 }}>
+                  The days and time are kept on the account. The sub&apos;s schedule is made from them when the sub says Yes.
+                </p>
+              </>
             ) : undefined
           }
         />
@@ -934,7 +1021,18 @@ export default function NewAccountPage() {
               extras={extraContacts}
               onExtras={setExtraContacts}
               disabled={saving}
+              emailError={markate && !form.email.trim() ? "Needed for the welcome packet." : undefined}
             />
+            {newCustomer ? (
+              <Field
+                label="Billing address"
+                optional
+                hint="Only when the bill goes somewhere other than the job address."
+                value={form.billingAddress}
+                onChange={(event) => updateField("billingAddress", event.target.value)}
+                disabled={saving}
+              />
+            ) : null}
           </div>
         </Card>
 
@@ -949,16 +1047,28 @@ export default function NewAccountPage() {
                 <p className="ui-hint">
                   {estimateFile
                     ? `Chosen: ${estimateFile.name}`
-                    : markate?.estimateUrl
-                      ? "The Markate estimate link is saved. Choose a file only to use it instead."
-                      : "Or a photo of it. 10MB or smaller. It is filed in the account's Documents."}
+                    : markate?.hasPdf
+                      ? "The estimate PDF from Markate is saved with the account. Choose a file only to use another one."
+                      : markate?.estimateUrl
+                        ? "The Markate estimate link is saved. Choose a file only to use it instead."
+                        : "Or a photo of it. 10MB or smaller. It is filed in the account's Documents."}
                 </p>
               </div>
+              <Field label="Estimate number" optional value={form.estimateNumber} onChange={(event) => updateField("estimateNumber", event.target.value)} disabled={saving} />
+              <Field label="Estimate date" optional type="date" value={form.estimateDate} onChange={(event) => updateField("estimateDate", event.target.value)} disabled={saving} />
             </div>
           </Card>
         ) : null}
 
-        <Card title={newCustomer ? "Access & Scope (optional)" : "Access, Scope & Notes"}>
+        {newCustomer && markate ? (
+          <Card title="Photos from CompanyCam">
+            <div style={sectionStyle}>
+              <CompanyCamPicker street={markate.address} zip={markate.zip} customerName={markate.accountName} disabled={saving} onChange={setCompanyCam} />
+            </div>
+          </Card>
+        ) : null}
+
+        <Card title={newCustomer ? "Access, Scope & Notes (optional)" : "Access, Scope & Notes"}>
           <div style={sectionStyle}>
             <SelectField label="Has key?" optional value={form.hasKey} onChange={(event) => updateField("hasKey", event.target.value)}>
               <option value="">Select</option>
@@ -983,9 +1093,14 @@ export default function NewAccountPage() {
 
             <TextAreaField label="Scope of work" optional rows={4} value={form.scopeOfWork} onChange={(event) => updateField("scopeOfWork", event.target.value)} />
 
-            {newCustomer ? null : (
-              <TextAreaField label="Notes" optional rows={4} value={form.notes} onChange={(event) => updateField("notes", event.target.value)} />
-            )}
+            <TextAreaField
+              label="Notes"
+              optional
+              rows={4}
+              hint={newCustomer ? "Office only: the sub does not see these." : undefined}
+              value={form.notes}
+              onChange={(event) => updateField("notes", event.target.value)}
+            />
           </div>
         </Card>
       </form>

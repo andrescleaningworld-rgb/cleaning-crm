@@ -3,10 +3,11 @@
 //
 // GET  ?list=1          the waiting estimates ("From Markate" in Accounts Center -> New accounts)
 // GET  ?count=1         how many are waiting (the New accounts tab badge)
-// GET  ?estimate=<id>   what New Accepted Account is filled with
+// GET  ?estimate=<id>   what Add account is filled with (&keys=1: also the key names Markate sent, no values)
 // GET  ?extraJob=<id>   what the Extra Job form is filled with (a one-time estimate)
 // GET  ?settings=1      owner: the connection and the recurring items list
 // POST { action: "skip", id }                 off the list and the board
+// POST { action: "estimatePdf", id }         the estimate's PDF copied into our storage, when Markate gives one
 // POST { action: "started", id, accountId }   New Accepted Account was saved from this estimate
 // POST { action: "addItem", name }            owner
 // POST { action: "removeItem", id }           owner
@@ -20,6 +21,7 @@ import {
   addRecurringItem,
   checkForEstimates,
   disconnect,
+  copyEstimatePdf,
   estimatePrefill,
   extraJobPrefill,
   listRecurringItems,
@@ -47,7 +49,7 @@ export async function GET(request: NextRequest) {
     if (params.get("list") === "1") return NextResponse.json({ success: true, ready: true, estimates: await listWaiting() }, noStore);
     const estimate = clean(params.get("estimate"));
     if (estimate) {
-      const prefill = await estimatePrefill(estimate);
+      const prefill = await estimatePrefill(estimate, { keys: params.get("keys") === "1" });
       if (!prefill) return refuse("That Markate estimate was not found.", 404);
       return NextResponse.json({ success: true, ready: true, prefill }, noStore);
     }
@@ -82,6 +84,12 @@ export async function POST(request: NextRequest) {
     if (action === "skip") {
       if (!(await skipEstimate(clean(body.id), by))) return refuse("That estimate is not waiting any more.", 409);
       return NextResponse.json({ success: true });
+    }
+
+    // Add account from this estimate: the estimate's PDF copied into our storage (null = Markate gave none).
+    if (action === "estimatePdf") {
+      const pdf = await copyEstimatePdf(clean(body.id));
+      return NextResponse.json({ success: true, pdf });
     }
 
     if (action === "started") {

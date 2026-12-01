@@ -29,6 +29,7 @@ export default function NewAccountContacts({
   onExtras,
   disabled = false,
   showPhone = true,
+  emailError,
 }: {
   main: { name: string; phone: string; email: string };
   onMain: (field: "name" | "phone" | "email", value: string) => void;
@@ -36,6 +37,8 @@ export default function NewAccountContacts({
   onExtras: (extras: NewContact[]) => void;
   disabled?: boolean;
   showPhone?: boolean;
+  /** Shown in red under the main email (e.g. "Needed for the welcome packet."). */
+  emailError?: string;
 }) {
   const change = (index: number, patch: Partial<NewContact>) => onExtras(extras.map((contact, i) => (i === index ? { ...contact, ...patch } : contact)));
 
@@ -55,6 +58,7 @@ export default function NewAccountContacts({
         inputMode="email"
         autoComplete="off"
         hint="The Welcome Packet and the customer portal login use this email."
+        error={emailError}
         value={main.email}
         onChange={(event) => onMain("email", event.target.value)}
         disabled={disabled}

@@ -138,6 +138,11 @@ const MAX_CREW_COPIES = 60;
 // Noon on the chosen day, so the photo lands on that day in any US time zone.
 const noonOf = (day: string) => (day ? `${day}T12:00:00-05:00` : null);
 
+/** A photo copied into Blob storage from somewhere else (CompanyCam). false = that source key was already in. */
+export async function addCopiedPhoto(sourceKey: string, url: string, thumbUrl: string, details: PhotoDetails, takenAt: string | null): Promise<boolean> {
+  return addRow(sourceKey, "blob", url, details, takenAt, true, thumbUrl);
+}
+
 /** A file the person just uploaded (already in Blob storage at `url`). */
 export async function addUploadedPhoto(url: string, details: PhotoDetails): Promise<void> {
   await addRow(`manual:${crypto.randomUUID()}`, "blob", url, details, noonOf(details.takenOn));

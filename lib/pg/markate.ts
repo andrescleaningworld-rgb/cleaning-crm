@@ -23,8 +23,11 @@ import { getSql } from "@/lib/db";
 import { estimatesReady } from "@/lib/pg/extra-jobs";
 import { sendHtmlEmail } from "@/lib/email";
 import { MARKATE_EMAIL_TO, estimateEmailHtml, estimateEmailSubject, estimateEmailText, type EstimateEmailData } from "@/lib/markateEstimateEmail";
+import { put } from "@/lib/files";
+import { buildMarkateFill, keyNames } from "@/lib/markatePrefill";
 import {
   MARKATE_REDIRECT_URI,
+  MARKATE_VERSION,
   MarkateApiError,
   decryptToken,
   encryptToken,
@@ -1088,43 +1091,150 @@ export type EstimatePrefill = {
   zip: string;
   latitude: string;
   longitude: string;
+  /** Where the address came from: the estimate's job location, or the customer record. */
+  addressFrom: "job location" | "customer" | "";
+  billingAddress: string;
   contactName: string;
   phone: string;
   email: string;
-  /** The monthly price: the recurring line items added up. */
+  /** The monthly price: the recurring line items added up, before tax. */
   price: string;
+  /** "" = left empty on purpose (see frequencyNote). */
+  frequency: string;
+  /** Weekly only: how many days the estimate says; 0 = not said. */
+  daysPerWeek: number;
+  /** Shown when the frequency is left empty: "Frequency unclear on estimate, check with customer." */
+  frequencyNote: string;
+  /** The frequency words found on the estimate ("1x per Week"). */
+  frequencyFound: string[];
+  scopeOfWork: string;
+  /** The customer record's Comments (the lead form): the account's internal Notes, never Notes for Sub. */
+  notes: string;
+  estimateNumber: string;
+  estimateDate: string;
+  /** The estimate's PDF can be copied onto the account (POST action "estimatePdf"). */
+  hasPdf: boolean;
+  /** true = the customer record came fresh from Markate just now; false = the copy saved when the estimate came in. */
+  customerFresh: boolean;
   estimateUrl: string;
   estimateName: string;
+  /** Only with ?keys=1: the key names Markate sent (never values), to check which fields exist. */
+  keys?: { estimate: unknown; customer: unknown };
 };
 
-/** What New Accepted Account is filled with. null when there is no such estimate. */
-export async function estimatePrefill(id: string): Promise<EstimatePrefill | null> {
-  if (!/^\d+$/.test(id)) return null;
+type PrefillRow = EstimateRow & { customer_id: string; raw: Record<string, unknown> | null };
+
+/** The Markate customer record, fresh (a few seconds at most), or null when Markate cannot be asked now. */
+async function freshCustomer(customerId: string): Promise<Record<string, unknown> | null> {
+  if (!customerId) return null;
+  try {
+    const call = await markateReader(8_000);
+    if (!call) return null;
+    const got = await call<{ customer?: Record<string, unknown> }>(`customers/${encodeURIComponent(customerId)}`);
+    return got.customer && typeof got.customer === "object" ? got.customer : null;
+  } catch (error) {
+    console.error("[markate prefill customer]", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/** What Add account is filled with. null when there is no such estimate. */
+export async function estimatePrefill(id: string, options: { keys?: boolean } = {}): Promise<EstimatePrefill | null> {
+  if (!/^d+$/.test(id)) return null;
   await reconcileBoard();
-  const rows = (await getSql()`SELECT id::text, estimate_number, customer_name, customer, recurring_total::text, url_public, outcome FROM markate_estimates WHERE id = ${id}::bigint`) as EstimateRow[];
+  const rows = (await getSql()`
+    SELECT id::text, estimate_number, customer_id, customer_name, customer, recurring_total::text, estimate_date, url_public, outcome, raw - 'cwEmail' AS raw
+    FROM markate_estimates WHERE id = ${id}::bigint
+  `) as PrefillRow[];
   const row = rows[0];
   if (!row) return null;
-  const c = row.customer ?? {};
-  const [latitude = "", longitude = ""] = text(c.latlng).split(",").map((part) => part.trim());
-  const street = [text(c.address), text(c.address_secondary)].filter(Boolean).join(", ");
-  const price = Number(row.recurring_total) || 0;
+  const estimate = row.raw ?? {};
+  const fresh = await freshCustomer(row.customer_id);
+  // The customer record wins over the estimate; a fresh copy over the one saved at import.
+  const customer = { ...(row.customer ?? {}), ...(fresh ?? {}) };
+  const items = Array.isArray(estimate.items) ? (estimate.items as MarkateItem[]) : [];
+  const recurringNames = new Set((await listRecurringItems()).map((item) => itemKey(item.name)));
+  const recurringItems = items.filter((line) => recurringMatch([line], recurringNames));
+  const fill = buildMarkateFill({
+    estimate,
+    customer,
+    customerName: row.customer_name,
+    estimateNumber: row.estimate_number,
+    recurringItems: recurringItems.length > 0 ? recurringItems : items,
+    recurringTotal: Number(row.recurring_total) || 0,
+    savedDate: row.estimate_date,
+  });
   return {
     id: row.id,
     waiting: row.outcome === "waiting",
-    accountName: row.customer_name,
-    address: street,
-    city: text(c.city),
-    state: text(c.state),
-    zip: text(c.zip),
-    latitude,
-    longitude,
-    contactName: [text(c.first_name), text(c.last_name)].filter(Boolean).join(" "),
-    phone: text(c.phone) || text(c.phone_secondary),
-    email: text(c.email),
-    price: price > 0 ? String(price) : "",
+    accountName: fill.accountName,
+    address: fill.address.street,
+    city: fill.address.city,
+    state: fill.address.state,
+    zip: fill.address.zip,
+    latitude: fill.address.latitude,
+    longitude: fill.address.longitude,
+    addressFrom: fill.addressFrom,
+    billingAddress: fill.billingAddress,
+    contactName: fill.contactName,
+    phone: fill.phone,
+    email: fill.email,
+    price: fill.price,
+    frequency: fill.frequency.frequency,
+    daysPerWeek: fill.frequency.daysPerWeek,
+    frequencyNote: fill.frequency.unclear,
+    frequencyFound: fill.frequency.found,
+    scopeOfWork: fill.scopeOfWork,
+    notes: fill.notes,
+    estimateNumber: fill.estimateNumber,
+    estimateDate: fill.estimateDate,
+    hasPdf: Boolean(fill.pdfUrl),
+    customerFresh: fresh !== null,
     estimateUrl: row.url_public,
     estimateName: row.estimate_number ? `Markate estimate ${row.estimate_number}` : "Markate estimate",
+    ...(options.keys ? { keys: { estimate: keyNames(estimate), customer: keyNames(customer) } } : {}),
   };
+}
+
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
+
+/**
+ * The estimate's PDF, when Markate gave a link to one, copied into our
+ * storage (estimates/, like an uploaded estimate). null = no PDF on this
+ * estimate, or it could not be read (the Markate link is used instead).
+ */
+export async function copyEstimatePdf(id: string): Promise<{ url: string; name: string } | null> {
+  if (!/^d+$/.test(id) || !process.env.BLOB_READ_WRITE_TOKEN) return null;
+  const rows = (await getSql()`SELECT estimate_number, raw - 'cwEmail' AS raw FROM markate_estimates WHERE id = ${id}::bigint`) as { estimate_number: string; raw: Record<string, unknown> | null }[];
+  const row = rows[0];
+  if (!row) return null;
+  const link = buildMarkateFill({ estimate: row.raw ?? {}, customer: {}, customerName: "", estimateNumber: row.estimate_number, recurringItems: [], recurringTotal: 0, savedDate: "" }).pdfUrl;
+  if (!link) return null;
+  try {
+    // Markate's PDF links may need the login: try without, then with it.
+    let response = await fetch(link, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    if (!response.ok && new URL(link).hostname.endsWith("markate.com")) {
+      const token = await accessToken();
+      if (token) response = await fetch(link, { headers: { Authorization: `Bearer ${token}`, "Markate-Version": MARKATE_VERSION }, cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    }
+    if (!response.ok) return null;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    // Only a real PDF ("%PDF" at the start) is kept.
+    if (bytes.length === 0 || bytes.length > MAX_PDF_BYTES || bytes.subarray(0, 4).toString("latin1") !== "%PDF") return null;
+    const name = `${row.estimate_number || "Markate estimate"}.pdf`;
+    const blob = await put(`estimates/${crypto.randomUUID()}.pdf`, bytes, { access: "public", contentType: "application/pdf", addRandomSuffix: false });
+    return { url: blob.url, name };
+  } catch (error) {
+    console.error("[markate estimate pdf]", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/** Whether an estimate is still waiting, and the account it was started as. null = no such estimate (or Markate is not on here). */
+export async function markateEstimateState(id: string): Promise<{ outcome: string; accountId: string } | null> {
+  if (!/^d+$/.test(id) || !(await markateReady())) return null;
+  const rows = (await getSql()`SELECT outcome, account_id FROM markate_estimates WHERE id = ${id}::bigint`) as { outcome: string; account_id: string }[];
+  return rows[0] ? { outcome: rows[0].outcome, accountId: rows[0].account_id } : null;
 }
 
 /** "Start new account" was saved: the row is started with its account, and its paper comes down. false when it was not waiting. */

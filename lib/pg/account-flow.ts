@@ -216,7 +216,42 @@ export type NewAcceptedAccount = {
   hasKey?: string;
   alarmCode?: string;
   keyAlarmAccessInfo?: string;
+  /** The office's internal Notes (from Markate: the customer record's Comments). Never Notes for Sub. */
+  notes?: string;
+  /** From a Markate estimate (migration 096; not kept before it runs). */
+  billingAddress?: string;
+  estimateNumber?: string;
+  estimateDate?: string;
 };
+
+/** The columns migration 096 adds, once it has run. */
+const EXTRA_COLUMNS = ["billing_address", "estimate_number", "estimate_date", "companycam_project_id"] as const;
+type ExtraColumn = (typeof EXTRA_COLUMNS)[number];
+let extraColumnsCache: Set<string> | null = null;
+
+async function extraColumns(): Promise<Set<string>> {
+  if (extraColumnsCache && extraColumnsCache.size === EXTRA_COLUMNS.length) return extraColumnsCache;
+  const rows = (await getSql()`
+    SELECT column_name FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name = ANY(${[...EXTRA_COLUMNS]})
+  `) as { column_name: string }[];
+  extraColumnsCache = new Set(rows.map((row) => row.column_name));
+  return extraColumnsCache;
+}
+
+/**
+ * Billing address, estimate number / date and the CompanyCam project on an
+ * account (migration 096). Before 096 runs nothing is kept and nothing fails.
+ * Only non-empty values are written. Returns false when the columns are not there.
+ */
+export async function saveAccountExtras(accountId: string, values: Partial<Record<ExtraColumn, string>>): Promise<boolean> {
+  const present = await extraColumns();
+  const sets = Object.entries(values).filter(([column, value]) => present.has(column) && typeof value === "string" && value.trim()) as [ExtraColumn, string][];
+  if (sets.length === 0) return present.size === EXTRA_COLUMNS.length;
+  const assignments = sets.map(([column], index) => `${column} = $${index + 2}`);
+  await getSql().query(`UPDATE accounts SET ${assignments.join(", ")} WHERE id = $1`, [accountId, ...sets.map(([, value]) => value.trim().slice(0, 1000))]);
+  return true;
+}
 
 /**
  * Makes the account (Status "New - setting up"), starts its flow on step 1,
@@ -245,9 +280,14 @@ export async function createAcceptedAccount(input: NewAcceptedAccount, by: strin
     hasKey: input.hasKey ?? "",
     alarmCode: input.alarmCode ?? "",
     keyAlarmAccessInfo: input.keyAlarmAccessInfo ?? "",
+    notes: input.notes ?? "",
     manager: input.manager,
     status: FLOW_STATUS,
   });
+  // From a Markate estimate (best effort: the account is saved either way).
+  await saveAccountExtras(accountId, { billing_address: input.billingAddress, estimate_number: input.estimateNumber, estimate_date: input.estimateDate }).catch((error) =>
+    console.error("[account extras]", error instanceof Error ? error.message : error)
+  );
 
   const sql = getSql();
   await sql`

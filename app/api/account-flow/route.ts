@@ -3,7 +3,8 @@
 //
 // GET  ?accountId=X                         the flow (null for an account that has none)
 // GET  ?list=1                              every new account still in the flow (Accounts Center)
-// POST { action: "create", ... }            Add account with its switch on (app/accounts/new/page.tsx)
+// POST { action: "create", ... }            Add account with its switch on (app/accounts/new/page.tsx);
+//                                            markateEstimateId: made from that Markate estimate (once only; it leaves From Markate)
 // POST { action: "previewOffer", accountId, subId }                  step 2: what the sub will get (nothing sent)
 // POST { action: "offer", accountId, subId, days, start, minutes }   step 2
 // POST { action: "takeBack", accountId }    step 3: pick someone else
@@ -26,6 +27,7 @@ import { getAdminIdentity } from "@/lib/adminSession";
 import { accountEmailProblem } from "@/lib/emailAddress";
 import { invalidateAccountLists } from "@/app/api/accounts/route";
 import { notifyBoardSquare } from "@/lib/pg/board-sms";
+import { markateEstimateState, markStarted } from "@/lib/pg/markate";
 import {
   FlowError,
   confirmStartDate,
@@ -99,6 +101,14 @@ export async function POST(request: NextRequest) {
       // One plain address: the welcome packet, check-ins and the portal login go to exactly it.
       const emailProblem = accountEmailProblem(body.email);
       if (emailProblem) return refuse(emailProblem);
+      // Made from a Markate estimate: only once. A second Save is refused before a second account is made.
+      const markateId = clean(body.markateEstimateId);
+      if (markateId) {
+        const state = await markateEstimateState(markateId);
+        if (state?.outcome === "started") {
+          return refuse(state.accountId ? `This Markate estimate was already started as account ${state.accountId}. Open that account instead.` : "This Markate estimate was already started.", 409);
+        }
+      }
       const saved = await createAcceptedAccount(
         {
           accountName,
@@ -125,9 +135,17 @@ export async function POST(request: NextRequest) {
           hasKey: clean(body.hasKey),
           alarmCode: clean(body.alarmCode),
           keyAlarmAccessInfo: clean(body.keyAlarmAccessInfo),
+          notes: clean(body.notes).slice(0, 4000),
+          billingAddress: clean(body.billingAddress),
+          estimateNumber: clean(body.estimateNumber).slice(0, 60),
+          estimateDate: /^d{4}-d{2}-d{2}$/.test(clean(body.estimateDate)) ? clean(body.estimateDate) : "",
         },
         by
       );
+      // Off the From Markate list (and its Board paper down), linked to the new account.
+      if (markateId) {
+        await markStarted(markateId, saved.accountId, by).catch((error) => console.error("[account-flow markate started]", error instanceof Error ? error.message : error));
+      }
       await invalidateAccountLists();
       // The usual board text: the manager hears about the paper in their square (not when they made it themselves).
       if (saved.square) {
