@@ -1128,10 +1128,16 @@ type PrefillRow = EstimateRow & { customer_id: string; raw: Record<string, unkno
 async function freshCustomer(customerId: string): Promise<Record<string, unknown> | null> {
   if (!customerId) return null;
   try {
-    const call = await markateReader(8_000);
-    if (!call) return null;
-    const got = await call<{ customer?: Record<string, unknown> }>(`customers/${encodeURIComponent(customerId)}`);
-    return got.customer && typeof got.customer === "object" ? got.customer : null;
+    // At most 8 seconds in all (a "Too many requests" wait included): then the saved copy is used.
+    const ask = (async () => {
+      const call = await markateReader(8_000);
+      if (!call) return null;
+      const got = await call<{ customer?: Record<string, unknown> }>(`customers/${encodeURIComponent(customerId)}`);
+      return got.customer && typeof got.customer === "object" ? got.customer : null;
+    })();
+    ask.catch(() => undefined);
+    const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000));
+    return await Promise.race([ask, late]);
   } catch (error) {
     console.error("[markate prefill customer]", error instanceof Error ? error.message : error);
     return null;
@@ -1140,7 +1146,7 @@ async function freshCustomer(customerId: string): Promise<Record<string, unknown
 
 /** What Add account is filled with. null when there is no such estimate. */
 export async function estimatePrefill(id: string, options: { keys?: boolean } = {}): Promise<EstimatePrefill | null> {
-  if (!/^d+$/.test(id)) return null;
+  if (!/^\d+$/.test(id)) return null;
   await reconcileBoard();
   const rows = (await getSql()`
     SELECT id::text, estimate_number, customer_id, customer_name, customer, recurring_total::text, estimate_date, url_public, outcome, raw - 'cwEmail' AS raw
@@ -1204,7 +1210,7 @@ const MAX_PDF_BYTES = 10 * 1024 * 1024;
  * estimate, or it could not be read (the Markate link is used instead).
  */
 export async function copyEstimatePdf(id: string): Promise<{ url: string; name: string } | null> {
-  if (!/^d+$/.test(id) || !process.env.BLOB_READ_WRITE_TOKEN) return null;
+  if (!/^\d+$/.test(id) || !process.env.BLOB_READ_WRITE_TOKEN) return null;
   const rows = (await getSql()`SELECT estimate_number, raw - 'cwEmail' AS raw FROM markate_estimates WHERE id = ${id}::bigint`) as { estimate_number: string; raw: Record<string, unknown> | null }[];
   const row = rows[0];
   if (!row) return null;
@@ -1232,7 +1238,7 @@ export async function copyEstimatePdf(id: string): Promise<{ url: string; name: 
 
 /** Whether an estimate is still waiting, and the account it was started as. null = no such estimate (or Markate is not on here). */
 export async function markateEstimateState(id: string): Promise<{ outcome: string; accountId: string } | null> {
-  if (!/^d+$/.test(id) || !(await markateReady())) return null;
+  if (!/^\d+$/.test(id) || !(await markateReady())) return null;
   const rows = (await getSql()`SELECT outcome, account_id FROM markate_estimates WHERE id = ${id}::bigint`) as { outcome: string; account_id: string }[];
   return rows[0] ? { outcome: rows[0].outcome, accountId: rows[0].account_id } : null;
 }

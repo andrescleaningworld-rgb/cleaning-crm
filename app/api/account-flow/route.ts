@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
           notes: clean(body.notes).slice(0, 4000),
           billingAddress: clean(body.billingAddress),
           estimateNumber: clean(body.estimateNumber).slice(0, 60),
-          estimateDate: /^d{4}-d{2}-d{2}$/.test(clean(body.estimateDate)) ? clean(body.estimateDate) : "",
+          estimateDate: /^\d{4}-\d{2}-\d{2}$/.test(clean(body.estimateDate)) ? clean(body.estimateDate) : "",
         },
         by
       );
