@@ -90,6 +90,22 @@ export async function commissionTypeReady(): Promise<boolean> {
   return commissionOn;
 }
 
+let noChargeOn = false;
+
+/** True once migration 098 is in: a job can be "No charge to customer" (no price, no Sale). Until then the choice is hidden. */
+export async function noChargeReady(): Promise<boolean> {
+  if (noChargeOn) return true;
+  try {
+    const rows = (await getSql()`
+      SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'extra_jobs' AND column_name = 'no_charge') AS ok
+    `) as { ok: boolean }[];
+    noChargeOn = rows[0]?.ok === true;
+  } catch {
+    noChargeOn = false;
+  }
+  return noChargeOn;
+}
+
 /** The commission as saved: Recurring keeps its two dates, One-time has none. */
 function commissionOf(input: { commissionType?: ExtraJobCommission; recurringStartDate?: string; recurringEndDate?: string }) {
   const type: ExtraJobCommission = input.commissionType === "recurring" ? "recurring" : "one_time";
@@ -126,6 +142,7 @@ type JobRow = {
   sub_pay: string;
   performed_by: string;
   crew_names: string;
+  no_charge: boolean;
   commission_type: string;
   recurring_start: string | null;
   recurring_end: string | null;
@@ -184,6 +201,7 @@ function toJob(row: JobRow): ExtraJob {
     subPay: Number(row.sub_pay) || 0,
     inHouse: row.performed_by === "in_house",
     crewNames: row.crew_names ?? "",
+    noCharge: row.no_charge === true,
     soldBy: row.sold_by,
     commissionType: row.commission_type === "recurring" ? "recurring" : "one_time",
     recurringStartDate: row.recurring_start ?? "",
@@ -225,9 +243,11 @@ async function selectJob(): Promise<string> {
   const commission = (await commissionTypeReady())
     ? `j.commission_type, j.recurring_start_date::text AS recurring_start, j.recurring_end_date::text AS recurring_end`
     : `'one_time' AS commission_type, NULL AS recurring_start, NULL AS recurring_end`;
+  // No charge to customer (migration 098). Before it, the customer always pays.
+  const noCharge = (await noChargeReady()) ? `j.no_charge` : `false AS no_charge`;
   return `
   SELECT j.id::text, j.job_number, j.wo_number, j.account_id, j.account_name, j.source, j.description, j.job_date::text AS job_day,
-         j.customer_price::text, j.sub_id, j.sub_name, j.sub_pay::text, ${inHouse}, ${commission}, j.sold_by, j.manager, j.status, j.sale_id,
+         j.customer_price::text, j.sub_id, j.sub_name, j.sub_pay::text, ${inHouse}, ${noCharge}, ${commission}, j.sold_by, j.manager, j.status, j.sale_id,
          j.created_by, j.created_at, j.setup_emailed_at, j.done_by, j.done_at, j.done_note, j.done_emailed_at,
          j.cancelled_by, j.cancelled_at, j.cancel_reason, j.cancel_emailed_at, j.edited_by, j.edited_at,
          COALESCE((
@@ -303,7 +323,40 @@ export async function getFormChoices(me: string): Promise<FormChoices> {
     me,
     inHouseOn: await inHouseReady(),
     commissionOn: await commissionTypeReady(),
+    noChargeOn: await noChargeReady(),
   };
+}
+
+/**
+ * The job's Sale: One-time 10%, or Recurring 4% with its dates. Saved on the
+ * job (sale_id). Throws when the Sale cannot be saved.
+ */
+async function addJobSale(id: string, jobNumber: string, input: NewExtraJob): Promise<void> {
+  const sql = getSql();
+  const commission = commissionOf(input);
+  const managers = (await sql`
+    SELECT COALESCE(NULLIF(btrim(m.name), ''), btrim(a.manager_raw), '') AS manager
+    FROM accounts a LEFT JOIN managers m ON m.id = a.manager_id WHERE a.id = ${input.accountId} LIMIT 1
+  `) as { manager: string }[];
+  const saleId = await appendSale({
+    accountId: input.accountId,
+    accountName: input.accountName.trim(),
+    // The sale is made the day the job is set up; the job itself may be weeks away.
+    saleDate: new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }),
+    serviceSold: input.description.trim().slice(0, 300),
+    // The Sale carries the Customer WO # when there is one, and our job number when there is not.
+    workOrderEstimateNumber: woNumberOf(input) || jobNumber,
+    soldBy: input.soldBy.trim(),
+    amountSold: input.customerPrice,
+    commissionPercent: commission.percent,
+    status: "Pending",
+    notes: `Extra job ${jobNumber}, for ${input.jobDate}. Created by the Extra Jobs page.`,
+    serviceType: "Extra Service",
+    manager: managers[0]?.manager ?? "",
+    recurringStartDate: commission.start,
+    recurringEndDate: commission.end,
+  });
+  await sql`UPDATE extra_jobs SET sale_id = ${saleId} WHERE id = ${id}::bigint`;
 }
 
 /**
@@ -311,9 +364,13 @@ export async function getFormChoices(me: string): Promise<FormChoices> {
  * with its start and end dates (migration 078).
  * If the Sale cannot be saved, the job is not kept either: a job with no
  * Sale would be an extra job nobody gets commission for.
+ * No charge to customer (migration 098): price 0, no Who sold it, and no
+ * Sale at all (nobody gets commission). The sub pay is kept as typed.
  */
-export async function createExtraJob(input: NewExtraJob & { portalRequestId?: string }, by: string): Promise<ExtraJob> {
+export async function createExtraJob(given: NewExtraJob & { portalRequestId?: string }, by: string): Promise<ExtraJob> {
   const sql = getSql();
+  const noCharge = given.noCharge === true && (await noChargeReady());
+  const input = noCharge ? { ...given, customerPrice: 0, soldBy: "", commissionType: "one_time" as const, recurringStartDate: "", recurringEndDate: "" } : given;
   const inserted = (await sql`
     INSERT INTO extra_jobs (job_number, wo_number, account_id, account_name, source, portal_request_id, description, job_date, customer_price,
                             sub_id, sub_name, sub_pay, sold_by, manager, created_by)
@@ -340,30 +397,14 @@ export async function createExtraJob(input: NewExtraJob & { portalRequestId?: st
     `;
   }
 
+  // No charge: no Sale, no commission.
+  if (noCharge) {
+    await sql`UPDATE extra_jobs SET no_charge = true WHERE id = ${id}::bigint`;
+    return (await getExtraJob(id)) as ExtraJob;
+  }
+
   try {
-    const managers = (await sql`
-      SELECT COALESCE(NULLIF(btrim(m.name), ''), btrim(a.manager_raw), '') AS manager
-      FROM accounts a LEFT JOIN managers m ON m.id = a.manager_id WHERE a.id = ${input.accountId} LIMIT 1
-    `) as { manager: string }[];
-    const saleId = await appendSale({
-      accountId: input.accountId,
-      accountName: input.accountName.trim(),
-      // The sale is made the day the job is set up; the job itself may be weeks away.
-      saleDate: new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }),
-      serviceSold: input.description.trim().slice(0, 300),
-      // The Sale carries the Customer WO # when there is one, and our job number when there is not.
-      workOrderEstimateNumber: woNumberOf(input) || jobNumber,
-      soldBy: input.soldBy.trim(),
-      amountSold: input.customerPrice,
-      commissionPercent: commission.percent,
-      status: "Pending",
-      notes: `Extra job ${jobNumber}, for ${input.jobDate}. Created by the Extra Jobs page.`,
-      serviceType: "Extra Service",
-      manager: managers[0]?.manager ?? "",
-      recurringStartDate: commission.start,
-      recurringEndDate: commission.end,
-    });
-    await sql`UPDATE extra_jobs SET sale_id = ${saleId} WHERE id = ${id}::bigint`;
+    await addJobSale(id, jobNumber, input);
   } catch (error) {
     await sql`DELETE FROM extra_jobs WHERE id = ${id}::bigint`;
     throw error;
@@ -417,12 +458,17 @@ export async function stampEmailed(id: string, which: "setup" | "done" | "cancel
  * Sale is changed to match (account, what was sold, who sold it, the amount,
  * One-time 10% or Recurring 4% and its dates). Returns "not-found", "locked" (the job is
  * already done or cancelled) or the job.
+ * Changed to No charge (migration 098): its Sale is cancelled (commission 0)
+ * and let go. Changed back to Customer pays: a new Sale is made.
  */
-export async function updateExtraJob(id: string, input: NewExtraJob, by: string): Promise<ExtraJob | "not-found" | "locked"> {
+export async function updateExtraJob(id: string, given: NewExtraJob, by: string): Promise<ExtraJob | "not-found" | "locked"> {
   const job = await getExtraJob(id);
   if (!job) return "not-found";
   if (job.status !== "setup") return "locked";
   const sql = getSql();
+  const noChargeOn = await noChargeReady();
+  const noCharge = given.noCharge === true && noChargeOn;
+  const input = noCharge ? { ...given, customerPrice: 0, soldBy: "", commissionType: "one_time" as const, recurringStartDate: "", recurringEndDate: "" } : given;
   const rows = (await sql`
     UPDATE extra_jobs SET
       account_id = ${input.accountId}, account_name = ${input.accountName.trim()}, source = ${input.source},
@@ -451,6 +497,31 @@ export async function updateExtraJob(id: string, input: NewExtraJob, by: string)
         recurring_start_date = ${kind.start || null}::date, recurring_end_date = ${kind.end || null}::date
       WHERE id = ${id}::bigint
     `;
+  }
+
+  if (noChargeOn) await sql`UPDATE extra_jobs SET no_charge = ${noCharge} WHERE id = ${id}::bigint`;
+
+  // Now No charge: the Sale it had is cancelled (nobody is paid commission) and is no longer the job's.
+  if (noCharge) {
+    if (job.saleId) {
+      const now = new Date().toISOString();
+      await sql`
+        UPDATE sales s SET
+          status = 'Cancelled',
+          commission_percent_raw = '0', commission_percent = 0, commission_amount_raw = '0', commission_amount = 0,
+          notes = ${`Extra job ${job.jobNumber} was changed to No charge to customer by ${by}.`},
+          updated_at_raw = ${now}, sale_updated_at = ${now}::timestamptz, updated_at = now()
+        WHERE s.sale_id = ${job.saleId} AND s.notes LIKE ${`Extra job ${job.jobNumber},%`}
+      `;
+      await sql`UPDATE extra_jobs SET sale_id = '' WHERE id = ${id}::bigint`;
+    }
+    return (await getExtraJob(id)) as ExtraJob;
+  }
+
+  // Was No charge, now the customer pays: it gets its Sale now.
+  if (!job.saleId) {
+    await addJobSale(id, job.jobNumber, input);
+    return (await getExtraJob(id)) as ExtraJob;
   }
 
   if (job.saleId) {

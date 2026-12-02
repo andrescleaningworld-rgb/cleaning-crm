@@ -42,6 +42,23 @@ export type ExtraJobStatus = "setup" | "done" | "cancelled";
 
 export const STATUS_LABEL: Record<ExtraJobStatus, string> = { setup: "Set up", done: "Ready to invoice", cancelled: "Cancelled" };
 
+/**
+ * "No charge to customer" (migration 098): the customer is not billed, there
+ * is no Who sold it and no Sale or commission. The sub is still paid.
+ *   NO_CHARGE         the short badge (list, Pin Board)
+ *   NO_CHARGE_LONG    what the form, the job page and the sub copy say (never "sub": a customer may see it)
+ *   NO_CHARGE_OFFICE  what the office copy and the office emails say, so nobody invoices it
+ */
+export const NO_CHARGE = "No charge";
+export const NO_CHARGE_LONG = "No charge to customer";
+export const noChargeOfficeLabel = (job: { inHouse: boolean }) => (job.inHouse ? "No charge — do not invoice" : "No charge — sub pay only");
+
+/** The status in words: a done No charge job is "Sub pay only", not "Ready to invoice" (its own tab on the list). */
+export const statusLabel = (job: { status: ExtraJobStatus; noCharge: boolean }) => (job.status === "done" && job.noCharge ? "Done · Sub pay only" : STATUS_LABEL[job.status]);
+
+/** The customer price, or "No charge". */
+export const priceLabel = (job: { customerPrice: number; noCharge: boolean }) => (job.noCharge ? NO_CHARGE : money(job.customerPrice));
+
 export type ExtraJobPhoto = { id: string; url: string; fileName: string; uploadedBy: string; uploadedAt: string };
 
 /** An approved estimate file (migration 061): a PDF or a photo. Office only: it has our prices. */
@@ -84,6 +101,8 @@ export type ExtraJob = {
   inHouse: boolean;
   /** In-house only, optional: who on the crew did it. */
   crewNames: string;
+  /** No charge to customer (migration 098): customerPrice 0, no soldBy, no Sale. */
+  noCharge: boolean;
   soldBy: string;
   /** One-time 10% or Recurring 4% (migration 078; before it, every job is One-time). */
   commissionType: ExtraJobCommission;
@@ -131,6 +150,8 @@ export type NewExtraJob = {
   /** In-house (migration 067): no sub and no sub pay. Left out = a sub job. */
   inHouse?: boolean;
   crewNames?: string;
+  /** No charge to customer (migration 098). Left out = the customer pays. */
+  noCharge?: boolean;
   soldBy: string;
   woNumber: string;
   /** Optional; saved only once migration 061 has run. */
@@ -152,6 +173,8 @@ export type FormChoices = {
   inHouseOn?: boolean;
   /** False until migration 078 runs here: no One-time / Recurring choice (every job is One-time). */
   commissionOn?: boolean;
+  /** False until migration 098 runs here: no "No charge to customer" choice (the customer always pays). */
+  noChargeOn?: boolean;
 };
 
 export type PayRow = { subId: string; subName: string; jobs: ExtraJob[]; total: number };
@@ -220,9 +243,11 @@ export function checkNewExtraJob(job: NewExtraJob): string {
   if (!job.accountName.trim()) return "Pick the account.";
   if (!job.description.trim()) return "Write what the job is.";
   if (!isDay(job.jobDate)) return "Pick the date.";
-  if (!Number.isFinite(job.customerPrice) || job.customerPrice <= 0) return "Enter the customer price.";
+  // No charge: no price, nobody sold it, no commission. The sub pay is still needed.
+  if (!job.noCharge && (!Number.isFinite(job.customerPrice) || job.customerPrice <= 0)) return "Enter the customer price.";
   if (!job.inHouse && !job.subName.trim()) return "Pick the sub.";
   if (!job.inHouse && (!Number.isFinite(job.subPay) || job.subPay < 0)) return "Enter the sub pay.";
+  if (job.noCharge) return "";
   if (!job.soldBy.trim()) return "Pick who sold it.";
   if (job.commissionType === "recurring") {
     // The start date is needed; the end date is optional (blank = ongoing), but must be a real day when it is there.

@@ -21,6 +21,7 @@ import {
   inHouseReady,
   commissionTypeReady,
   listExtraJobs,
+  noChargeReady,
   stampEmailed,
   updateExtraJob,
 } from "@/lib/pg/extra-jobs";
@@ -92,8 +93,11 @@ export async function POST(request: NextRequest) {
       // In-house: our own crew did it. No sub, no sub pay (migration 067).
       const inHouse = body.inHouse === true;
       if (inHouse && !(await inHouseReady())) return refuse("In-house is not set up in this database yet. Pick the sub.", 409);
-      // One-time 10% / Recurring 4% (migration 078). Left out = One-time.
-      const commissionType = clean(body.commissionType) === "recurring" ? "recurring" : "one_time";
+      // No charge to customer (migration 098): no price, no Who sold it, no Sale. The sub pay is still needed.
+      const noCharge = body.noCharge === true;
+      if (noCharge && !(await noChargeReady())) return refuse("No charge is not set up in this database yet. Enter the customer price.", 409);
+      // One-time 10% / Recurring 4% (migration 078). Left out = One-time. Never Recurring with No charge.
+      const commissionType = !noCharge && clean(body.commissionType) === "recurring" ? "recurring" : "one_time";
       if (commissionType === "recurring" && !(await commissionTypeReady())) return refuse("Recurring is not set up in this database yet. Pick One-time.", 409);
       const input: NewExtraJob = {
         accountId: clean(body.accountId),
@@ -101,13 +105,14 @@ export async function POST(request: NextRequest) {
         source,
         description: clean(body.description),
         jobDate: clean(body.jobDate),
-        customerPrice: Math.round(Number(body.customerPrice) * 100) / 100,
+        customerPrice: noCharge ? 0 : Math.round(Number(body.customerPrice) * 100) / 100,
         subId: inHouse ? "" : clean(body.subId),
         subName: inHouse ? "" : clean(body.subName),
         subPay: inHouse ? 0 : Math.round(Number(body.subPay) * 100) / 100,
         inHouse,
         crewNames: inHouse ? clean(body.crewNames) : "",
-        soldBy: clean(body.soldBy),
+        noCharge,
+        soldBy: noCharge ? "" : clean(body.soldBy),
         woNumber: clean(body.woNumber),
         // Optional (migration 061). Left out = left as it is.
         estimateNumber: body.estimateNumber === undefined ? undefined : clean(body.estimateNumber),

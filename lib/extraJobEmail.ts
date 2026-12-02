@@ -5,7 +5,7 @@
 
 import { sendInternalNotification, type EmailAttachment } from "@/lib/email";
 import { absoluteFileLink, openStoredFile } from "@/lib/files";
-import { IN_HOUSE_LONG, SOURCE_LABEL, dayLabel, money, type ExtraJob } from "@/lib/extraJobs";
+import { IN_HOUSE_LONG, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, type ExtraJob } from "@/lib/extraJobs";
 
 const MAX_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
@@ -18,19 +18,20 @@ function facts(job: ExtraJob): string[] {
     `Account: ${job.accountName}`,
     `Job: ${job.description}`,
     `Date: ${dayLabel(job.jobDate)}`,
-    `Customer price: ${money(job.customerPrice)}`,
+    // No charge (migration 098): said plainly, so nobody invoices it.
+    job.noCharge ? `Customer price: ${noChargeOfficeLabel(job)}` : `Customer price: ${money(job.customerPrice)}`,
     // In-house: our own crew, so there is no sub and no sub pay.
     ...(job.inHouse ? [`Sub: ${IN_HOUSE_LONG}`, ...(job.crewNames ? [`Who did it: ${job.crewNames}`] : [])] : [`Sub: ${job.subName}`, `Sub pay: ${money(job.subPay)}`]),
     `Manager: ${job.createdBy}`,
-    `Sold by: ${job.soldBy}`,
+    ...(job.noCharge ? [] : [`Sold by: ${job.soldBy}`]),
     `Came in by: ${SOURCE_LABEL[job.source]}`,
   ];
 }
 
 /** "New extra job": sent when a manager sets one up. */
 export async function sendExtraJobSetUp(job: ExtraJob, origin: string): Promise<boolean> {
-  return sendInternalNotification(`New extra job: ${job.accountName} (${job.jobNumber})`, [
-    "A manager set up a new extra job.",
+  return sendInternalNotification(`New extra job${job.noCharge ? `, ${noChargeOfficeLabel(job)}` : ""}: ${job.accountName} (${job.jobNumber})`, [
+    job.noCharge ? `A manager set up a new extra job. ${noChargeOfficeLabel(job)}: do not invoice the customer. No Sale was made for it.` : "A manager set up a new extra job.",
     "",
     ...facts(job),
     "",
@@ -41,7 +42,7 @@ export async function sendExtraJobSetUp(job: ExtraJob, origin: string): Promise<
 /** "Extra job cancelled": a short note, sent when a manager cancels one. */
 export async function sendExtraJobCancelled(job: ExtraJob, origin: string): Promise<boolean> {
   return sendInternalNotification(`Extra job cancelled: ${job.accountName} (${job.jobNumber})`, [
-    "This extra job was cancelled. Do not invoice it. Its Sale is cancelled too.",
+    job.noCharge ? "This extra job was cancelled. It was No charge to customer, so there is nothing to invoice." : "This extra job was cancelled. Do not invoice it. Its Sale is cancelled too.",
     "",
     `Job number: ${job.jobNumber}`,
     ...(job.woNumber ? [`Customer WO #: ${job.woNumber}`] : []),
@@ -86,9 +87,11 @@ function estimateLines(job: ExtraJob, origin: string): string[] {
 export async function sendExtraJobDone(job: ExtraJob, origin: string): Promise<boolean> {
   const attachments = await photoAttachments(job);
   return sendInternalNotification(
-    `Extra job done, ready to invoice: ${job.accountName} (${job.jobNumber})`,
+    job.noCharge ? `Extra job done, ${noChargeOfficeLabel(job)}: ${job.accountName} (${job.jobNumber})` : `Extra job done, ready to invoice: ${job.accountName} (${job.jobNumber})`,
     [
-      "This extra job is done. It is ready to invoice.",
+      job.noCharge
+        ? `This extra job is done. ${noChargeOfficeLabel(job)}. Do not invoice the customer.${job.inHouse ? "" : " Pay the sub as usual (Extra jobs to pay)."}`
+        : "This extra job is done. It is ready to invoice.",
       "",
       ...facts(job),
       `Marked done by: ${job.doneBy}`,

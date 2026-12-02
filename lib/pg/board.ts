@@ -31,8 +31,8 @@ import {
   type PaperKind,
   type TvLink,
 } from "@/lib/board";
-import { estimatesReady, extraJobsReady, inHouseReady } from "@/lib/pg/extra-jobs";
-import { ESTIMATE_BADGE } from "@/lib/extraJobs";
+import { estimatesReady, extraJobsReady, inHouseReady, noChargeReady } from "@/lib/pg/extra-jobs";
+import { ESTIMATE_BADGE, NO_CHARGE } from "@/lib/extraJobs";
 import { notDeleted } from "@/lib/pg/supply-deleted";
 import { handoffLive } from "@/lib/pg/account-live";
 import { setupSummariesFor } from "@/lib/pg/setup-wizard";
@@ -312,7 +312,10 @@ async function syncExtraJobs(): Promise<void> {
   const linked = ((await getSql()`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'cw_now_tasks' AND column_name = 'extra_job_id' LIMIT 1`) as unknown[]).length > 0;
   const taskOf = (column: string) => `COALESCE((SELECT t.${column}::text FROM cw_now_tasks t WHERE t.extra_job_id = j.id AND t.status <> 'cancelled' ORDER BY t.id DESC LIMIT 1), '')`;
   const taskFlag = linked ? `, 'taskId', ${taskOf("id")}, 'taskStatus', ${taskOf("status")}` : "";
-  const facts = `jsonb_build_object('notes', left(j.description, 300), 'date', j.job_date::text, 'jobId', j.id::text, 'jobNumber', j.job_number, 'sub', ${sub}, 'estimate', ${estimate}${inHouseFlag}${taskFlag})`;
+  // No charge to customer (migration 098): noCharge "1" puts "No charge" on the paper.
+  const noCharge = await noChargeReady();
+  const noChargeFlag = noCharge ? `, 'noCharge', CASE WHEN j.no_charge THEN '1' ELSE '' END` : "";
+  const facts = `jsonb_build_object('notes', left(j.description, 300), 'date', j.job_date::text, 'jobId', j.id::text, 'jobNumber', j.job_number, 'sub', ${sub}, 'estimate', ${estimate}${inHouseFlag}${noChargeFlag}${taskFlag})`;
   await sql.query(`
     INSERT INTO handoff_items (kind, item_id, title, account_id, account_name, manager, step, step_since, data, created_by, board_pinned_at)
     SELECT 'extra', 'job-' || j.id::text, j.account_name, j.account_id, j.account_name, j.manager, 'setup', j.created_at, ${facts}, j.created_by, j.created_at
@@ -326,18 +329,22 @@ async function syncExtraJobs(): Promise<void> {
     WHERE h.kind = 'extra' AND h.item_id = 'job-' || j.id::text AND j.status = 'setup'
       AND (h.account_name IS DISTINCT FROM j.account_name OR h.account_id IS DISTINCT FROM j.account_id OR NOT (h.data @> ${facts}))
   `);
-  await sql`
+  // Done: "(ready to invoice)", or for a No charge job "(No charge — sub pay only)" so nobody invoices it.
+  const doneWords = noCharge
+    ? `CASE WHEN j.no_charge THEN CASE WHEN ${inHouse ? "j.performed_by = 'in_house'" : "false"} THEN ' (No charge — do not invoice)' ELSE ' (No charge — sub pay only)' END ELSE ' (ready to invoice)' END`
+    : `' (ready to invoice)'`;
+  await sql.query(`
     UPDATE handoff_items h SET
       board_done_at = COALESCE(j.done_at, j.cancelled_at, now()),
       board_done_by = CASE
-        WHEN j.status = 'done' THEN j.done_by || ' (ready to invoice)'
+        WHEN j.status = 'done' THEN j.done_by || ${doneWords}
           || CASE WHEN NOT EXISTS (SELECT 1 FROM extra_job_photos p WHERE p.job_id = j.id AND p.moment = 'after') THEN ' · No photo (labor only)' ELSE '' END
         ELSE j.cancelled_by || ' (job cancelled)'
       END
     FROM extra_jobs j
     WHERE h.kind = 'extra' AND h.item_id = 'job-' || j.id::text AND j.status <> 'setup'
       AND h.board_pinned_at IS NOT NULL AND h.board_done_at IS NULL
-  `;
+  `);
 }
 
 /**
@@ -499,9 +506,9 @@ function paperCwNow(row: PaperRow): Paper["cwNow"] {
   };
 }
 
-/** "3 items" on a supply order (how big it is, at a glance); the job number on an extra job, and "Estimate ✓" when one is attached. */
+/** "3 items" on a supply order (how big it is, at a glance); the job number on an extra job, "Estimate ✓" when one is attached, "No charge" when the customer is not billed. */
 function paperBadge(row: PaperRow): string {
-  if (row.kind === "extra") return [clean(row.data?.jobNumber), clean(row.data?.estimate) === "1" ? ESTIMATE_BADGE : ""].filter(Boolean).join(" · ");
+  if (row.kind === "extra") return [clean(row.data?.jobNumber), clean(row.data?.estimate) === "1" ? ESTIMATE_BADGE : "", clean(row.data?.noCharge) === "1" ? NO_CHARGE : ""].filter(Boolean).join(" · ");
   if (row.kind !== "supply") return "";
   const count = Number(clean(row.data?.count));
   if (!Number.isFinite(count) || count < 1) return "";

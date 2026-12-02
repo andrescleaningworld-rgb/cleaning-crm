@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BigButton, EmptyState, ErrorBox, Screen, SkeletonList } from "@/app/ui";
-import { EXTRA_JOBS_RULE, IN_HOUSE_WORK_ORDER, SOURCE_LABEL, STATUS_LABEL, dayLabel, money, type ExtraJob, type ExtraJobAccount } from "@/lib/extraJobs";
+import { EXTRA_JOBS_RULE, IN_HOUSE_WORK_ORDER, NO_CHARGE_LONG, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, statusLabel, type ExtraJob, type ExtraJobAccount } from "@/lib/extraJobs";
 import styles from "../../extra-jobs.module.css";
 
 type State = "loading" | "off" | "missing" | "failed" | "ready";
@@ -62,6 +62,13 @@ export default function WorkOrder({ id, copy }: { id: string; copy: "sub" | "off
                   {/* The Estimate # and the estimate itself are office only: never on the sub copy. */}
                   {office && job.estimateNumber ? <span className={styles.orderWo}>Estimate #: {job.estimateNumber}</span> : null}
                   <span className={styles.copyTag}>{office ? "Office copy" : "Sub copy"}</span>
+                  {/* No charge (migration 098). The sub copy's words never say "sub": a customer may see it. */}
+                  {job.noCharge ? (
+                    <>
+                      <br />
+                      <span className={styles.noChargeTag}>{office ? noChargeOfficeLabel(job) : NO_CHARGE_LONG}</span>
+                    </>
+                  ) : null}
                   {job.status === "cancelled" ? (
                     <>
                       <br />
@@ -118,12 +125,14 @@ export default function WorkOrder({ id, copy }: { id: string; copy: "sub" | "off
                   <>
                     <div>
                       <dt>Customer price</dt>
-                      <dd>{money(job.customerPrice)}</dd>
+                      <dd>{job.noCharge ? noChargeOfficeLabel(job) : money(job.customerPrice)}</dd>
                     </div>
-                    <div>
-                      <dt>Sold by</dt>
-                      <dd>{job.soldBy}</dd>
-                    </div>
+                    {job.noCharge ? null : (
+                      <div>
+                        <dt>Sold by</dt>
+                        <dd>{job.soldBy}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Came in by</dt>
                       <dd>{SOURCE_LABEL[job.source]}</dd>
@@ -131,13 +140,13 @@ export default function WorkOrder({ id, copy }: { id: string; copy: "sub" | "off
                     <div>
                       <dt>Status</dt>
                       <dd>
-                        {STATUS_LABEL[job.status]}
+                        {statusLabel(job)}
                         {job.status === "done" ? `, ${job.doneBy}` : ""}
                       </dd>
                     </div>
                     <div>
                       <dt>Sale</dt>
-                      <dd>{job.saleId || "None"}</dd>
+                      <dd>{job.saleId || (job.noCharge ? "None (no charge)" : "None")}</dd>
                     </div>
                     {account?.contactName || account?.phone ? (
                       <div style={{ gridColumn: "1 / -1" }}>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BigButton, CHEER, Card, EmptyState, ErrorBox, Screen, Sheet, SkeletonList, StatusPill, TextAreaField, friendlyDate, showToast } from "@/app/ui";
-import { ESTIMATE_BADGE, IN_HOUSE_LONG, commissionLabel, SOURCE_LABEL, STATUS_LABEL, dayLabel, money, type ExtraJob } from "@/lib/extraJobs";
+import { ESTIMATE_BADGE, IN_HOUSE_LONG, NO_CHARGE_LONG, commissionLabel, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, statusLabel, type ExtraJob } from "@/lib/extraJobs";
 import AccountLink from "../../components/AccountLink";
 import SendToCwNow from "../../components/send-to-cw-now";
 import { ESTIMATE_ACCEPT, EstimateList, uploadEstimate } from "../estimates";
@@ -172,7 +172,7 @@ export default function ExtraJobDetail({ id }: { id: string }) {
         <ErrorBox title="The extra job did not load." onRetry={() => void load()} />
       ) : (
         <>
-          <Card title={<AccountLink accountId={job.accountId} name={job.accountName} />} right={<StatusPill kind={done ? "done" : cancelled ? "off" : "waiting"}>{STATUS_LABEL[job.status]}</StatusPill>}>
+          <Card title={<AccountLink accountId={job.accountId} name={job.accountName} />} right={<StatusPill kind={done ? "done" : cancelled ? "off" : "waiting"}>{statusLabel(job)}</StatusPill>}>
             {cancelled ? (
               <p className={styles.cancelled} style={{ margin: "0 0 14px" }}>
                 Cancelled by {job.cancelledBy}, {friendlyDate(job.cancelledAt)}. Reason: {job.cancelReason}
@@ -201,7 +201,8 @@ export default function ExtraJobDetail({ id }: { id: string }) {
               ) : null}
               <div>
                 <dt>Customer price</dt>
-                <dd>{money(job.customerPrice)}</dd>
+                {/* No charge (migration 098): no price, no Sale, no commission. */}
+                <dd>{job.noCharge ? <strong>{NO_CHARGE_LONG}</strong> : money(job.customerPrice)}</dd>
               </div>
               <div>
                 <dt>Sub</dt>
@@ -231,12 +232,19 @@ export default function ExtraJobDetail({ id }: { id: string }) {
                   {job.createdBy}, {friendlyDate(job.createdAt)}
                 </dd>
               </div>
-              <div>
-                <dt>Sold by</dt>
-                <dd>
-                  {job.soldBy} ({commissionLabel(job)})
-                </dd>
-              </div>
+              {job.noCharge ? (
+                <div>
+                  <dt>Sale</dt>
+                  <dd>None: {noChargeOfficeLabel(job)}</dd>
+                </div>
+              ) : (
+                <div>
+                  <dt>Sold by</dt>
+                  <dd>
+                    {job.soldBy} ({commissionLabel(job)})
+                  </dd>
+                </div>
+              )}
               {done ? (
                 <div>
                   <dt>Done</dt>
@@ -336,7 +344,7 @@ export default function ExtraJobDetail({ id }: { id: string }) {
           {cancelled ? null : (
           <div id="done" style={{ scrollMarginTop: 80 }}>
           <Card title={done ? "After photos" : "When the job is done"}>
-            {done ? null : <p className="ui-card-text">Add an after photo if you have one, then tap Done. The office is told it is ready to invoice.</p>}
+            {done ? null : <p className="ui-card-text">Add an after photo if you have one, then tap Done. {job.noCharge ? `The office is told: ${noChargeOfficeLabel(job)}.` : "The office is told it is ready to invoice."}</p>}
             {job.photos.length > 0 ? (
               <div className={styles.photos} style={{ marginTop: 12 }}>
                 {job.photos.map((photo, index) => (
