@@ -4,7 +4,8 @@
 //      start / end time, "Prepared by <name>", how many photos
 //   2. the checklist: each item Done / Can't do (why) / Not done
 //   3. the photos, grouped by item, 3 per page, each with its number, time,
-//      item and who took it; a gallery photo taken earlier than the visit is
+//      item, who took it and where (address and GPS, when the phone gave its
+//      location); a gallery photo taken earlier than the visit is
 //      flagged ("Photo taken Nov 16, 3:10 PM"), one with no time inside says
 //      "Added later"
 // Customer-facing: never says "sub" (the team is "Team"), no prices, no
@@ -16,7 +17,7 @@ import path from "path";
 import sharp from "sharp";
 import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import { SKIP_REASON_WORDS, type ChecklistSubmissionSection, type SkipReason } from "@/lib/checklistTemplate";
-import { EXTRA_ITEM_KEY, stampTimeText } from "@/lib/photoChecklist";
+import { EXTRA_ITEM_KEY, coordsText, stampTimeText } from "@/lib/photoChecklist";
 import type { VisitPhoto } from "@/lib/pg/photo-checklist";
 import { TEAM_HUB_TIMEZONE } from "@/lib/teamHubTimezone";
 import { PDF_LOGO_WIDTH } from "@/lib/pdf/supply-order";
@@ -249,6 +250,13 @@ export async function renderWorkReportPdf(data: WorkReportData): Promise<Buffer>
                     <Text style={styles.photoLine}>{itemName(photo)}</Text>
                     <Text style={styles.photoLabel}>By</Text>
                     <Text style={styles.photoLine}>{photo.takenBy}</Text>
+                    {photo.gpsAddress || (photo.lat != null && photo.lng != null) ? (
+                      <>
+                        <Text style={styles.photoLabel}>Where</Text>
+                        {photo.gpsAddress ? <Text style={styles.photoLine}>{photo.gpsAddress}</Text> : null}
+                        {photo.lat != null && photo.lng != null ? <Text style={styles.photoLine}>GPS {coordsText({ lat: photo.lat, lng: photo.lng })}</Text> : null}
+                      </>
+                    ) : null}
                     {photo.flag === "early" ? <Text style={styles.flag}>Photo taken {stampTimeText(photo.takenAt).replace(" · ", ", ")}</Text> : null}
                     {photo.flag === "added_later" ? <Text style={styles.flag}>Added later (no time in the photo)</Text> : null}
                   </View>

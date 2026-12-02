@@ -47,8 +47,8 @@ function locationOf(form: FormData): PhoneLocation | null {
 /**
  * Photo Checklist photos (CrewPhotoChecklist.tsx) also send visitId, itemKey,
  * timeSource (camera / exif / added_later), addedAt, stamped ("1" = the
- * phone burned the stamp in) and stampLine ("Item · Name"). null for every
- * other crew photo.
+ * phone burned the stamp in), stampLine ("Item · Name · Phone"), device and
+ * gpsAddress. null for every other crew photo.
  */
 function visitOf(form: FormData): CrewPhotoVisit | null {
   const visitId = String(form.get("visitId") ?? "").trim();
@@ -63,6 +63,9 @@ function visitOf(form: FormData): CrewPhotoVisit | null {
     addedAt: Number.isFinite(added) && added <= Date.now() + 5 * 60_000 ? new Date(added).toISOString() : null,
     stamped: form.get("stamped") === "1",
     stampLine: String(form.get("stampLine") ?? "").trim().slice(0, 200),
+    // Camera first (migration 097): the phone it was taken on and the street address (the phone's, when it had signal).
+    device: String(form.get("device") ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+    gpsAddress: String(form.get("gpsAddress") ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
   };
 }
 

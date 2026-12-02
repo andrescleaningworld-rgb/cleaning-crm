@@ -3,6 +3,13 @@
 // CW Now "Photo Checklist" crew screen (lib/photoChecklist.ts), for accounts
 // whose CW Now card says "Crew screen: Photo Checklist". The checklist and the
 // photos are the same thing: a photo of an item checks it off.
+// Camera first (migration 097, like the Timemark app): one giant Take Photo
+// button on top. After the photo, the open items show as big tiles ("What is
+// this photo of?"): a tap puts the photo on that item, Skip keeps it as an
+// extra photo. The checklist sits below as optional, or required when the
+// office set "Checklist: Required" (Finish stays off until every item has a
+// photo, a check or "Can't do"). Location off: a big box says how to turn
+// it on; photos still go.
 //   - first time only: "What's your name?" (page.tsx), then, when the account
 //     has more than one checklist tab (one per person) and the link does not
 //     say which, "Which one is yours?" (remembered on the phone)
@@ -37,7 +44,8 @@ import {
 } from "@/lib/checklistTemplate";
 import { translated, type ContentTranslations } from "@/lib/translationKey";
 import { TEAM_HUB_TIMEZONE } from "@/lib/teamHubTimezone";
-import { EXTRA_ITEM_KEY, VISIT_ID_PREFIX, photoRequired, type PhotoTimeSource } from "@/lib/photoChecklist";
+import { EXTRA_ITEM_KEY, VISIT_ID_PREFIX, photoRequired, type ChecklistRule, type PhotoTimeSource } from "@/lib/photoChecklist";
+import { locationPermission } from "@/lib/photoLocation";
 import type { TeamHubLang } from "@/app/team-hub/teamHubStrings";
 import type { PhotoQueue } from "./photo-queue";
 import { NoticeBox, PhotoPlaceNotes } from "./ui";
@@ -82,6 +90,20 @@ const WORDS = {
     nothing: "Nothing on this list. Ask your office.",
     earlier: "taken earlier",
     addedLater: "added later",
+    takeFirst: "Take Photo",
+    takeFirstHint: "Tap, take the picture. That's it.",
+    orGallery: "or pick from the gallery",
+    checklistOptional: "Checklist (optional)",
+    checklistRequired: "Checklist (required)",
+    tagAsk: (n: number) => (n === 1 ? "What is this photo of?" : `What are these ${n} photos of?`),
+    tagSkip: "Skip",
+    requiredLeft: (n: number) => `${n} left. Each item needs a photo, a check, or "Can't do".`,
+    locationOffTitle: "📍 Location is off",
+    locationOffBody: "Turn it on so your photos show where you were. You can still take photos.",
+    locationIphone: "iPhone: Settings → Privacy & Security → Location Services → On. Then Safari Websites → While Using the App.",
+    locationAndroid: "Android: tap the 🔒 next to the web address → Permissions → Location → Allow.",
+    locationTryAgain: "I turned it on",
+    locationStillOff: "Still off. Check the steps above.",
   },
   es: {
     whichIsYours: "¿Cuál es la tuya?",
@@ -118,6 +140,20 @@ const WORDS = {
     nothing: "No hay nada en esta lista. Pregunta a la oficina.",
     earlier: "tomada antes",
     addedLater: "agregada después",
+    takeFirst: "Sacar foto",
+    takeFirstHint: "Toca y saca la foto. Listo.",
+    orGallery: "o elige de la galería",
+    checklistOptional: "Lista (opcional)",
+    checklistRequired: "Lista (obligatoria)",
+    tagAsk: (n: number) => (n === 1 ? "¿De qué es esta foto?" : `¿De qué son estas ${n} fotos?`),
+    tagSkip: "Saltar",
+    requiredLeft: (n: number) => `Faltan ${n}. Cada cosa necesita una foto, una marca o "No se pudo".`,
+    locationOffTitle: "📍 La ubicación está apagada",
+    locationOffBody: "Enciéndela para que tus fotos muestren dónde estabas. Igual puedes sacar fotos.",
+    locationIphone: "iPhone: Ajustes → Privacidad y seguridad → Localización → Activada. Luego Sitios web de Safari → Cuando se use la app.",
+    locationAndroid: "Android: toca el 🔒 junto a la dirección web → Permisos → Ubicación → Permitir.",
+    locationTryAgain: "Ya la encendí",
+    locationStillOff: "Sigue apagada. Revisa los pasos de arriba.",
   },
   pt: {
     whichIsYours: "Qual é a sua?",
@@ -154,6 +190,20 @@ const WORDS = {
     nothing: "Nada nesta lista. Pergunte ao escritório.",
     earlier: "tirada antes",
     addedLater: "adicionada depois",
+    takeFirst: "Tirar foto",
+    takeFirstHint: "Toque e tire a foto. Pronto.",
+    orGallery: "ou escolha da galeria",
+    checklistOptional: "Lista (opcional)",
+    checklistRequired: "Lista (obrigatória)",
+    tagAsk: (n: number) => (n === 1 ? "Do que é esta foto?" : `Do que são estas ${n} fotos?`),
+    tagSkip: "Pular",
+    requiredLeft: (n: number) => `Faltam ${n}. Cada item precisa de uma foto, um ✓ ou "Não deu".`,
+    locationOffTitle: "📍 A localização está desligada",
+    locationOffBody: "Ligue para que suas fotos mostrem onde você estava. Você ainda pode tirar fotos.",
+    locationIphone: "iPhone: Ajustes → Privacidade e Segurança → Serviços de Localização → Ativado. Depois Sites do Safari → Durante o uso do app.",
+    locationAndroid: "Android: toque no 🔒 ao lado do endereço → Permissões → Localização → Permitir.",
+    locationTryAgain: "Já liguei",
+    locationStillOff: "Ainda desligada. Veja os passos acima.",
   },
 };
 type Words = (typeof WORDS)["en"];
@@ -248,6 +298,7 @@ export default function CrewPhotoChecklist({
   translations,
   queue,
   preview,
+  checklistRule = "optional",
   onFinished,
 }: {
   code: string;
@@ -262,6 +313,8 @@ export default function CrewPhotoChecklist({
   queue: PhotoQueue;
   /** Admin "See what the crew sees": nothing is kept or sent. */
   preview: boolean;
+  /** "required": Finish stays off until every item is handled (the account's CW Now card). */
+  checklistRule?: ChecklistRule;
   onFinished: () => void;
 }) {
   const w = WORDS[lang] ?? WORDS.en;
@@ -311,6 +364,7 @@ export default function CrewPhotoChecklist({
       translations={translations}
       queue={queue}
       preview={preview}
+      checklistRule={checklistRule}
       onFinished={onFinished}
     />
   );
@@ -328,6 +382,7 @@ function VisitScreen({
   translations,
   queue,
   preview,
+  checklistRule,
   onFinished,
 }: {
   code: string;
@@ -341,6 +396,7 @@ function VisitScreen({
   translations: ContentTranslations;
   queue: PhotoQueue;
   preview: boolean;
+  checklistRule: ChecklistRule;
   onFinished: () => void;
 }) {
   const [kept, setKept] = useState<Kept>(() => {
@@ -355,7 +411,12 @@ function VisitScreen({
   const [confirmFinish, setConfirmFinish] = useState(false);
   const camera = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
-  const pickFor = useRef<{ key: string; label: string; from: "camera" | "gallery" } | null>(null);
+  const pickFor = useRef<{ key: string; label: string; from: "camera" | "gallery"; askItem?: boolean } | null>(null);
+  // Camera first: the photos just taken with the big button, waiting for "What is this photo of?".
+  const [tagging, setTagging] = useState<string[] | null>(null);
+  const [locationNote, setLocationNote] = useState("");
+  const [locationBusy, setLocationBusy] = useState(false);
+  const required = checklistRule === "required";
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
 
@@ -396,6 +457,15 @@ function VisitScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, tab.id, preview]);
 
+  // Location already blocked for this site (where the phone can tell): the box shows before the first photo.
+  const { markLocationOff } = queue;
+  useEffect(() => {
+    if (preview) return;
+    void locationPermission().then((state) => {
+      if (state === "denied") markLocationOff();
+    });
+  }, [preview, markLocationOff]);
+
   const visit: Visit = (onPrevious ? kept.previous : kept.current) ?? freshVisit(tab.id);
   const night = useMemo(() => routeNightOf(new Date(visit.startedAt ?? visit.createdAt)), [visit.startedAt, visit.createdAt]);
   const items = useMemo(() => rowsForNight(tasks, night), [tasks, night]);
@@ -415,11 +485,12 @@ function VisitScreen({
 
   const label = (text: string, es?: string) => (lang === "es" && es ? es : lang === "en" ? text : translated(translations, text, lang));
 
-  const isDone = (item: ChecklistItemDef) => (photoRequired(item) ? (visit.photos[item.key]?.length ?? 0) > 0 : visit.done.includes(item.key));
+  // A photo tagged to an item checks it off (also an item that needs no photo); one that needs no photo can be tapped done.
+  const isDone = (item: ChecklistItemDef) => (visit.photos[item.key]?.length ?? 0) > 0 || (!photoRequired(item) && visit.done.includes(item.key));
   const handled = items.filter((item) => visit.skipped[item.key] || isDone(item)).length;
   const left = items.length - handled;
 
-  function openPicker(key: string, itemLabel: string, from: "camera" | "gallery") {
+  function openPicker(key: string, itemLabel: string, from: "camera" | "gallery", askItem = false) {
     // A long press (= "Can't do") that ended on a photo button is not a tap.
     if (longPressed.current) {
       longPressed.current = false;
@@ -428,7 +499,7 @@ function VisitScreen({
     navigator.vibrate?.(10);
     setError("");
     setAsking("");
-    pickFor.current = { key, label: itemLabel, from };
+    pickFor.current = { key, label: itemLabel, from, askItem };
     (from === "camera" ? camera : gallery).current?.click();
   }
 
@@ -456,9 +527,40 @@ function VisitScreen({
         };
       });
       navigator.vibrate?.(15);
+      // Camera first: "What is this photo of?" (when there is a list to pick from).
+      if (target.askItem && items.length > 0) setTagging(added.map((photo) => photo.id));
     } finally {
       setBusy("");
     }
+  }
+
+  /** "What is this photo of?": the photos move from extra to the item tapped (Skip: they stay extra). */
+  function tagPhotos(item: ChecklistItemDef | null) {
+    const ids = tagging ?? [];
+    setTagging(null);
+    if (!item || ids.length === 0) return;
+    navigator.vibrate?.(15);
+    const moving = new Set(ids);
+    updateVisit((v) => {
+      const extra = v.photos[EXTRA_ITEM_KEY] ?? [];
+      const moved = extra.filter((photo) => moving.has(photo.id));
+      const skipped = { ...v.skipped };
+      delete skipped[item.key];
+      return {
+        ...v,
+        skipped,
+        photos: { ...v.photos, [EXTRA_ITEM_KEY]: extra.filter((photo) => !moving.has(photo.id)), [item.key]: [...(v.photos[item.key] ?? []), ...moved] },
+      };
+    });
+    if (!preview) void queue.retagVisitPhotos(ids, { visitId: visit.id, itemKey: item.key, itemLabel: item.label });
+  }
+
+  async function locationAgain() {
+    setLocationBusy(true);
+    setLocationNote("");
+    const ok = await queue.recheckLocation();
+    setLocationBusy(false);
+    if (!ok) setLocationNote(w.locationStillOff);
   }
 
   function toggleDone(item: ChecklistItemDef) {
@@ -481,7 +583,7 @@ function VisitScreen({
   function sendVisit(v: Visit, finishedAt: string) {
     const visitNight = routeNightOf(new Date(v.startedAt ?? v.createdAt));
     const visitItems = new Set(rowsForNight(tasks, visitNight).map((item) => item.key));
-    const done = (item: ChecklistItemDef) => (photoRequired(item) ? (v.photos[item.key]?.length ?? 0) > 0 : v.done.includes(item.key));
+    const done = (item: ChecklistItemDef) => (v.photos[item.key]?.length ?? 0) > 0 || (!photoRequired(item) && v.done.includes(item.key));
     const sections: ChecklistSubmissionSection[] = tasks
       .map((section) => ({
         key: section.key,
@@ -775,6 +877,49 @@ function VisitScreen({
         </div>
       ) : null}
 
+      {/* Location off: how to turn it on. Photos still go. */}
+      {queue.state.locationOff && !preview ? (
+        <div className="space-y-3 rounded-3xl border-4 border-red-600 bg-red-50 p-4 text-red-900" role="alert">
+          <p className="text-2xl font-black leading-tight">{w.locationOffTitle}</p>
+          <p className="text-lg font-bold leading-snug">{w.locationOffBody}</p>
+          <p className="text-base leading-snug">{w.locationIphone}</p>
+          <p className="text-base leading-snug">{w.locationAndroid}</p>
+          <button
+            type="button"
+            onClick={() => void locationAgain()}
+            disabled={locationBusy}
+            className="min-h-[64px] w-full rounded-2xl bg-red-600 text-xl font-black text-white shadow active:bg-red-700 disabled:opacity-60"
+          >
+            📍 {w.locationTryAgain}
+          </button>
+          {locationNote ? <p className="text-center text-lg font-bold">{locationNote}</p> : null}
+        </div>
+      ) : null}
+
+      {/* Camera first: one giant button. The photo is stamped and kept on the phone; then "What is this photo of?". */}
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => openPicker(EXTRA_ITEM_KEY, "", "camera", true)}
+          disabled={Boolean(busy)}
+          className="flex min-h-[180px] w-full flex-col items-center justify-center gap-1 rounded-3xl bg-blue-700 px-4 text-white shadow-lg active:bg-blue-800 disabled:opacity-60"
+        >
+          <span className="text-7xl" aria-hidden="true">
+            📷
+          </span>
+          <span className="text-4xl font-black">{busy ? w.preparing : w.takeFirst}</span>
+          {!busy ? <span className="text-lg font-semibold text-blue-100">{w.takeFirstHint}</span> : null}
+        </button>
+        <button
+          type="button"
+          onClick={() => openPicker(EXTRA_ITEM_KEY, "", "gallery", true)}
+          disabled={Boolean(busy)}
+          className="min-h-[56px] w-full rounded-2xl text-lg font-bold text-blue-900 underline active:bg-white disabled:opacity-60"
+        >
+          🖼️ {w.orGallery}
+        </button>
+      </div>
+
       {/* Progress, always in view. */}
       <div className="sticky top-0 z-20 -mx-4 bg-slate-100 px-4 pb-2 pt-2">
         <div className="flex items-center justify-between gap-2">
@@ -791,6 +936,8 @@ function VisitScreen({
       </div>
 
       <PhotoPlaceNotes otherAccount={queue.state.otherAccount} onDismiss={queue.dismissOtherAccount} />
+
+      {items.length > 0 ? <p className="pt-2 text-2xl font-black text-slate-900">{required ? w.checklistRequired : w.checklistOptional}</p> : null}
 
       <NoticeBox sections={notices} line={(text) => ({ text: label(text) })} />
 
@@ -823,15 +970,55 @@ function VisitScreen({
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => (left > 0 ? setConfirmFinish(true) : finish())}
-              disabled={items.length === 0 || Boolean(busy) || !name.trim()}
-              className="min-h-[80px] w-full rounded-3xl bg-green-600 text-3xl font-black text-white shadow-lg active:bg-green-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none"
-            >
-              ✓ {w.finish}
-            </button>
+            <>
+              {required && left > 0 ? <p className="mb-2 text-center text-xl font-black leading-snug text-amber-900">{w.requiredLeft(left)}</p> : null}
+              <button
+                type="button"
+                onClick={() => (left > 0 ? setConfirmFinish(true) : finish())}
+                disabled={items.length === 0 || Boolean(busy) || !name.trim() || (required && left > 0)}
+                className="min-h-[80px] w-full rounded-3xl bg-green-600 text-3xl font-black text-white shadow-lg active:bg-green-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none"
+              >
+                ✓ {w.finish}
+              </button>
+            </>
           )}
+        </div>
+      ) : null}
+
+      {/* Camera first: "What is this photo of?" Big tiles, the ones not done yet first. Skip keeps it as an extra photo. */}
+      {tagging ? (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50" role="dialog" aria-modal="true" aria-label={w.tagAsk(tagging.length)}>
+          <div className="max-h-[88vh] space-y-3 overflow-y-auto rounded-t-3xl bg-slate-100 p-4 pb-6 shadow-2xl">
+            <div className="flex items-center gap-3">
+              {thumbs[tagging[0]] ? (
+                // eslint-disable-next-line @next/next/no-img-element -- a picture kept on the phone (blob:), not a site image
+                <img src={thumbs[tagging[0]]} alt="" className="h-20 w-20 shrink-0 rounded-xl object-cover" />
+              ) : null}
+              <p className="text-3xl font-black leading-tight text-slate-900">{w.tagAsk(tagging.length)}</p>
+            </div>
+            {[...items]
+              .sort((a, b) => Number(Boolean(visit.skipped[a.key]) || isDone(a)) - Number(Boolean(visit.skipped[b.key]) || isDone(b)))
+              .map((item) => {
+                const done = !visit.skipped[item.key] && isDone(item);
+                const [main] = splitName(label(item.label, item.es));
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => tagPhotos(item)}
+                    className={`flex min-h-[76px] w-full items-center gap-3 rounded-2xl px-4 text-left text-2xl font-black leading-tight shadow-sm active:bg-blue-50 ${done ? "bg-green-50 text-green-900 ring-2 ring-green-500" : "bg-white text-slate-900"}`}
+                  >
+                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl ${done ? "bg-green-600 text-white" : "bg-slate-200 text-slate-600"}`} aria-hidden="true">
+                      {done ? "✓" : items.indexOf(item) + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">{main}</span>
+                  </button>
+                );
+              })}
+            <button type="button" onClick={() => tagPhotos(null)} className="min-h-[72px] w-full rounded-2xl bg-slate-300 text-2xl font-black text-slate-800 active:bg-slate-400">
+              {w.tagSkip}
+            </button>
+          </div>
         </div>
       ) : null}
     </div>

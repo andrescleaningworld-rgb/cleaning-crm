@@ -7,8 +7,10 @@
 // Everything here works before 085 runs: the screen is Classic, photos carry
 // no details, the report falls back to the photos listed in the checklist.
 
+//   camera first    photo_index.device / gps_address and checklist_templates.checklist_rule (migration 097)
+
 import { getSql } from "@/lib/db";
-import { isCrewScreen, isPhotoTimeSource, photoTimeFlag, VISIT_ID_PREFIX, type CrewScreen, type PhotoTimeSource } from "@/lib/photoChecklist";
+import { isChecklistRule, isCrewScreen, isPhotoTimeSource, photoTimeFlag, VISIT_ID_PREFIX, type ChecklistRule, type CrewScreen, type PhotoTimeSource } from "@/lib/photoChecklist";
 
 const typed = async <T,>(query: PromiseLike<unknown>): Promise<T> => (await query) as T;
 const iso = (value: unknown): string | null => (value == null || value === "" ? null : value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString());
@@ -49,8 +51,44 @@ export async function setCrewScreen(accountId: string, screen: CrewScreen): Prom
   if (rows.length === 0) throw new Error("This account has no CW Now link yet.");
 }
 
-/** What the Photo Checklist screen sends with each photo. */
-export type VisitPhotoDetails = { visitId: string; itemKey: string; timeSource: PhotoTimeSource; addedAt: string | null };
+let cameraFirstCache = false;
+
+/** Migration 097 is in: the phone and address of each photo, and the checklist rule, can be saved. */
+export async function cameraFirstReady(): Promise<boolean> {
+  if (cameraFirstCache) return true;
+  try {
+    const rows = await typed<{ ok: boolean }[]>(getSql()`
+      SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'photo_index' AND column_name = 'gps_address')
+         AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'checklist_templates' AND column_name = 'checklist_rule') AS ok
+    `);
+    cameraFirstCache = rows[0]?.ok === true;
+  } catch {
+    cameraFirstCache = false;
+  }
+  return cameraFirstCache;
+}
+
+/** The account's checklist rule ('optional' before 097, and by default). */
+export async function getChecklistRule(accountId: string): Promise<ChecklistRule> {
+  try {
+    const rows = await typed<{ rule: string | null }[]>(getSql()`
+      SELECT to_jsonb(t) ->> 'checklist_rule' AS rule FROM checklist_templates t WHERE account_id = ${accountId} LIMIT 1
+    `);
+    return rows[0]?.rule === "required" ? "required" : "optional";
+  } catch {
+    return "optional";
+  }
+}
+
+export async function setChecklistRule(accountId: string, rule: ChecklistRule): Promise<void> {
+  if (!isChecklistRule(rule)) throw new Error("Pick Optional or Required.");
+  if (!(await cameraFirstReady())) throw new Error("Required checklists are not turned on yet (database update 097).");
+  const rows = await typed<unknown[]>(getSql()`UPDATE checklist_templates SET checklist_rule = ${rule}, updated_at = now() WHERE account_id = ${accountId} RETURNING account_id`);
+  if (rows.length === 0) throw new Error("This account has no CW Now link yet.");
+}
+
+/** What the Photo Checklist screen sends with each photo. device / gpsAddress: kept once 097 is in. */
+export type VisitPhotoDetails = { visitId: string; itemKey: string; timeSource: PhotoTimeSource; addedAt: string | null; device?: string; gpsAddress?: string };
 
 /** Saves which visit and item a crew photo is for (after the photo row is in). Nothing before 085. */
 export async function tagVisitPhoto(photoId: number, details: VisitPhotoDetails): Promise<void> {
@@ -61,6 +99,31 @@ export async function tagVisitPhoto(photoId: number, details: VisitPhotoDetails)
     SET visit_id = ${details.visitId}, item_key = ${details.itemKey.slice(0, 200)}, time_source = ${timeSource}, added_at = ${details.addedAt}
     WHERE id = ${photoId} AND kind = 'Crew'
   `;
+  if (await cameraFirstReady()) {
+    await getSql()`
+      UPDATE photo_index SET device = ${(details.device ?? "").slice(0, 80)}, gps_address = ${(details.gpsAddress ?? "").slice(0, 200)}
+      WHERE id = ${photoId} AND kind = 'Crew'
+    `;
+  }
+}
+
+/**
+ * Camera first: a photo taken with the big Take Photo button, then tapped to
+ * a checklist item (or left as an extra photo) on the phone. Moves the crew
+ * photos of this visit with these phone ids to the item. Only this account's
+ * photos of this visit change. Returns how many changed (photos not here yet
+ * carry the item themselves when they arrive).
+ */
+export async function retagVisitPhotos(input: { accountId: string; visitId: string; itemKey: string; itemLabel: string; clientIds: string[] }): Promise<number> {
+  if (!(await photoChecklistReady())) return 0;
+  const keys = input.clientIds.filter((id) => /^[A-Za-z0-9-]{8,64}$/.test(id)).slice(0, 20).map((id) => `crew:${id}`);
+  if (keys.length === 0) return 0;
+  const rows = await typed<unknown[]>(getSql()`
+    UPDATE photo_index SET item_key = ${input.itemKey.slice(0, 200)}, caption = ${input.itemLabel.slice(0, 200)}
+    WHERE kind = 'Crew' AND account_id = ${input.accountId} AND visit_id = ${input.visitId} AND source_key = ANY(${keys})
+    RETURNING id
+  `);
+  return rows.length;
 }
 
 /** One photo of a visit, for the report and the office. */
@@ -77,6 +140,10 @@ export type VisitPhoto = {
   isImage: boolean;
   /** "early" (taken before the visit / more than a day before it was added), "added_later", or null. */
   flag: "early" | "added_later" | null;
+  /** Where it was taken (097): the street address, and the coordinates (082). "" / null when not known. */
+  gpsAddress: string;
+  lat: number | null;
+  lng: number | null;
 };
 
 type PhotoRow = {
@@ -91,6 +158,14 @@ type PhotoRow = {
   added_at: string | Date | null;
   is_image: boolean;
   source_key: string;
+  gps_address?: string | null;
+  geo_lat?: number | string | null;
+  geo_lng?: number | string | null;
+};
+
+const coord = (value: unknown): number | null => {
+  const number = value == null || value === "" ? NaN : Number(value);
+  return Number.isFinite(number) ? number : null;
 };
 
 function toVisitPhoto(row: PhotoRow, visitStartedAt: string | null): VisitPhoto {
@@ -109,6 +184,9 @@ function toVisitPhoto(row: PhotoRow, visitStartedAt: string | null): VisitPhoto 
     addedAt,
     isImage: row.is_image !== false,
     flag: photoTimeFlag({ takenAt, timeSource, addedAt }, visitStartedAt),
+    gpsAddress: String(row.gps_address ?? ""),
+    lat: coord(row.geo_lat),
+    lng: coord(row.geo_lng),
   };
 }
 
@@ -116,18 +194,24 @@ function toVisitPhoto(row: PhotoRow, visitStartedAt: string | null): VisitPhoto 
  * Every photo of one visit, in the order taken: the ones tagged with the
  * visit (085), plus any listed in the checklist itself (before 085, or one
  * the server had not tagged). `listed` maps a phone photo id to its item.
+ * The checklist's own list wins over the photo's item: with camera first,
+ * the crew taps the item after taking the photo, which may be after the
+ * photo was sent.
  */
 export async function listVisitPhotos(visitId: string, listed: Map<string, string>, visitStartedAt: string | null): Promise<VisitPhoto[]> {
   const sql = getSql();
   const keys = [...listed.keys()].map((id) => `crew:${id}`);
   const ready = await photoChecklistReady();
+  const where = await cameraFirstReady();
   const rows = ready
-    ? await typed<PhotoRow[]>(sql`
-        SELECT id, url, thumb_url, taken_at, taken_by, item_key, caption, time_source, added_at, is_image, source_key
-        FROM photo_index
-        WHERE kind = 'Crew' AND (visit_id = ${visitId} OR source_key = ANY(${keys}))
-        ORDER BY taken_at ASC, id ASC
-      `)
+    ? await typed<PhotoRow[]>(sql.query(
+        `SELECT id, url, thumb_url, taken_at, taken_by, item_key, caption, time_source, added_at, is_image, source_key,
+                to_jsonb(p) ->> 'geo_lat' AS geo_lat, to_jsonb(p) ->> 'geo_lng' AS geo_lng${where ? ", gps_address" : ""}
+         FROM photo_index p
+         WHERE kind = 'Crew' AND (visit_id = $1 OR source_key = ANY($2::text[]))
+         ORDER BY taken_at ASC, id ASC`,
+        [visitId, keys]
+      ))
     : await typed<PhotoRow[]>(sql`
         SELECT id, url, thumb_url, taken_at, taken_by, NULL::text AS item_key, caption, NULL::text AS time_source, NULL::timestamptz AS added_at, is_image, source_key
         FROM photo_index
@@ -136,7 +220,7 @@ export async function listVisitPhotos(visitId: string, listed: Map<string, strin
       `);
   return rows.map((row) => {
     const photo = toVisitPhoto(row, visitStartedAt);
-    if (!photo.itemKey) photo.itemKey = listed.get(String(row.source_key).slice("crew:".length)) ?? "";
+    photo.itemKey = listed.get(String(row.source_key).slice("crew:".length)) ?? photo.itemKey;
     return photo;
   });
 }
@@ -153,6 +237,8 @@ export type WorkReportSummary = {
   photoCount: number;
   /** Photos taken earlier than the visit (gallery). */
   earlyCount: number;
+  /** Items neither checked, with a photo, nor "Can't do" (the "Required" warning). */
+  leftCount: number;
 };
 
 /** The account's latest Photo Checklist visits (newest first). */
@@ -160,7 +246,11 @@ export async function listWorkReports(accountId: string, limit = 15): Promise<Wo
   const sql = getSql();
   const prefix = `${VISIT_ID_PREFIX}%`;
   const subs = await typed<Record<string, unknown>[]>(sql`
-    SELECT id, submitted_at, started_at, porter_name, tab_name, completed_count, total_count, to_jsonb(s) ->> 'client_id' AS client_id
+    SELECT id, submitted_at, started_at, porter_name, tab_name, completed_count, total_count, to_jsonb(s) ->> 'client_id' AS client_id,
+           (SELECT count(*)::int FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.items_snapshot_json) = 'array' THEN s.items_snapshot_json ELSE '[]'::jsonb END) section,
+                   jsonb_array_elements(CASE WHEN jsonb_typeof(section -> 'items') = 'array' THEN section -> 'items' ELSE '[]'::jsonb END) item
+             WHERE COALESCE(item ->> 'info', '') <> 'true' AND COALESCE(item ->> 'checked', '') <> 'true'
+               AND COALESCE(item ->> 'skipReason', '') = '' AND COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(item -> 'photos') = 'array' THEN item -> 'photos' END), 0) = 0) AS left_count
     FROM checklist_submissions s
     WHERE account_id = ${accountId} AND (to_jsonb(s) ->> 'client_id') LIKE ${prefix}
     ORDER BY submitted_at DESC
@@ -187,6 +277,7 @@ export async function listWorkReports(accountId: string, limit = 15): Promise<Wo
       totalCount: Number(row.total_count ?? 0),
       photoCount: mine.length,
       earlyCount: mine.filter((photo) => photoTimeFlag({ takenAt: iso(photo.taken_at) ?? "", timeSource: photo.time_source, addedAt: iso(photo.added_at) }, startedAt) === "early").length,
+      leftCount: Number(row.left_count ?? 0),
     };
   });
 }

@@ -1,6 +1,7 @@
 // Browser only: the Photo Checklist stamp, burned onto a crew photo on the
 // phone (like the Timemark app): a dark bar at the bottom with the time and
-// date, the place, and "Item · Name" (lib/photoChecklist.ts photoStampLines).
+// date, the place, where (address and GPS), and "Item · Name · Phone"
+// (lib/photoChecklist.ts photoStampLines).
 // Works with no signal. The photo is already made small (lib/imageResize.ts
 // preparePhoto); the stamped JPEG and its small copy come back, or null when
 // this phone cannot do it (the server stamps it instead, lib/photoStamp.tsx).
@@ -37,8 +38,9 @@ export async function stampOnPhone(photo: Blob, lines: string[], thumbSide: numb
     if (!ctx) return null;
     ctx.drawImage(image.source, 0, 0, width, height);
 
-    const shown = lines.filter(Boolean).slice(0, 3);
-    const unit = Math.max(14, Math.round(Math.min(width, height) * 0.032));
+    // Up to 5 lines (time, place, address, GPS, item · name · phone): a little smaller when there are more.
+    const shown = lines.filter(Boolean).slice(0, 5);
+    const unit = Math.max(14, Math.round(Math.min(width, height) * (shown.length > 3 ? 0.027 : 0.032)));
     const pad = Math.round(unit * 0.8);
     const lineGap = Math.round(unit * 1.3);
     const barHeight = pad * 2 + lineGap * shown.length;

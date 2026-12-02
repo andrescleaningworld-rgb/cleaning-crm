@@ -68,15 +68,24 @@ export const LOCATION_FILTER = "location";
 export const LOCATION_NOTE = "Allow location so we can show this photo was taken on site / Permite la ubicación para mostrar que la foto se tomó en el sitio";
 
 /** Where the phone is now, high accuracy, about 10 seconds at most. null when denied, unavailable or too slow: the photo still goes. */
-export function phoneLocation(timeoutMs = 10_000): Promise<PhoneLocation | null> {
+export async function phoneLocation(timeoutMs = 10_000): Promise<PhoneLocation | null> {
+  return (await phoneLocationResult(timeoutMs)).location;
+}
+
+/**
+ * phoneLocation, and whether the phone said no: `denied` is true when
+ * location is turned off for this site or the whole phone (the Photo
+ * Checklist then shows how to turn it on). Never fails.
+ */
+export function phoneLocationResult(timeoutMs = 10_000): Promise<{ location: PhoneLocation | null; denied: boolean }> {
   return new Promise((resolve) => {
     try {
-      if (typeof navigator === "undefined" || !navigator.geolocation) return resolve(null);
+      if (typeof navigator === "undefined" || !navigator.geolocation) return resolve({ location: null, denied: false });
       let done = false;
-      const finish = (value: PhoneLocation | null) => {
+      const finish = (location: PhoneLocation | null, denied = false) => {
         if (done) return;
         done = true;
-        resolve(value);
+        resolve({ location, denied });
       };
       // The browser's own timeout does not count the time the permission question is open.
       const timer = setTimeout(() => finish(null), timeoutMs + 20_000);
@@ -86,14 +95,15 @@ export function phoneLocation(timeoutMs = 10_000): Promise<PhoneLocation | null>
           const { latitude, longitude, accuracy } = position.coords;
           finish(isGeoPoint(latitude, longitude) ? { lat: latitude, lng: longitude, accuracyM: Number.isFinite(accuracy) ? accuracy : 9999 } : null);
         },
-        () => {
+        (error) => {
           clearTimeout(timer);
-          finish(null);
+          // 1 = PERMISSION_DENIED (this site, or Location Services off on an iPhone).
+          finish(null, error?.code === 1);
         },
         { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60_000 }
       );
     } catch {
-      resolve(null);
+      resolve({ location: null, denied: false });
     }
   });
 }

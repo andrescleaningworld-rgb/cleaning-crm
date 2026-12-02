@@ -71,9 +71,77 @@ export function stampTimeText(at: Date | string): string {
   return `${day} · ${time}`;
 }
 
-/** The lines burned onto a Photo Checklist photo: time and date, the place, the item and who took it. */
-export function photoStampLines(input: { at: string; timeSource: PhotoTimeSource; placeName: string; itemLabel: string; personName: string }): string[] {
+/**
+ * The account's checklist rule (checklist_templates.checklist_rule, migration 097):
+ *   optional   photos alone are enough; Finish asks "Finish anyway?" (the default)
+ *   required   Finish stays off until every item is handled (checklistItemHandled)
+ */
+export type ChecklistRule = "optional" | "required";
+export const isChecklistRule = (value: unknown): value is ChecklistRule => value === "optional" || value === "required";
+
+/** An item counts as handled under "Required": checked, a photo tagged to it, or "Can't do" with a reason. */
+export const checklistItemHandled = (item: { checked?: boolean; skipReason?: string; photos?: string[] }) =>
+  item.checked === true || Boolean(item.skipReason) || (item.photos?.length ?? 0) > 0;
+
+/** "40.71280, -74.00600" (about 1 m). */
+export const coordsText = (at: { lat: number; lng: number }) => `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}`;
+
+/** The stamp's location line(s): the address, then the coordinates; "Location not available" when the phone gave none. */
+export function stampPlaceLines(address: string, at: { lat: number; lng: number } | null): string[] {
+  if (!at) return ["Location not available"];
+  return [address.trim(), `GPS ${coordsText(at)}`].filter(Boolean);
+}
+
+/**
+ * The lines burned onto a Photo Checklist photo (like Timemark): time and
+ * date, the account, where (address and coordinates), then the item (when
+ * known), who took it and the phone. The stamp is customer-facing: it never
+ * says "sub".
+ */
+export function photoStampLines(input: {
+  at: string;
+  timeSource: PhotoTimeSource;
+  placeName: string;
+  itemLabel: string;
+  personName: string;
+  /** Where: from stampPlaceLines. Left out: no location line (older callers). */
+  placeLines?: string[];
+  device?: string;
+}): string[] {
   const time = stampTimeText(input.at) + (input.timeSource === "added_later" ? " (added later)" : "");
-  const third = [input.itemLabel.trim(), input.personName.trim()].filter(Boolean).join(" · ");
-  return [time, input.placeName.trim(), third].filter(Boolean);
+  return [time, input.placeName.trim(), ...(input.placeLines ?? []), stampWhoLine(input.itemLabel, input.personName, input.device ?? "")].filter(Boolean);
+}
+
+/** "Lobby floor · Maria · iPhone": the last stamp line (also what the server stamps when the phone could not). */
+export const stampWhoLine = (itemLabel: string, personName: string, device: string) => [itemLabel.trim(), personName.trim(), device.trim()].filter(Boolean).join(" · ");
+
+/**
+ * The phone's name for the stamp, browser only: "iPhone", "iPad", "Android · SM-S918U",
+ * "Android". Chrome on Android hides the model in its user agent, so it is
+ * asked for (getHighEntropyValues) when the browser can say. Never fails: "" at worst.
+ */
+let deviceCache: Promise<string> | null = null;
+export function phoneDeviceName(): Promise<string> {
+  deviceCache ??= (async () => {
+    try {
+      if (typeof navigator === "undefined") return "";
+      const ua = navigator.userAgent || "";
+      if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
+      if (/iPhone|iPod/.test(ua)) return "iPhone";
+      if (/Android/i.test(ua)) {
+        const data = (navigator as Navigator & { userAgentData?: { getHighEntropyValues?: (hints: string[]) => Promise<{ model?: string }> } }).userAgentData;
+        const asked = data?.getHighEntropyValues ? await Promise.race([data.getHighEntropyValues(["model"]).catch(() => ({}) as { model?: string }), new Promise<{ model?: string }>((resolve) => setTimeout(() => resolve({}), 1500))]) : {};
+        // The user agent's own model, unless it is Chrome's placeholder ("K").
+        const fromUa = /Android [^;)]*;\s*([^;)]+?)(?:\s+Build\/|\))/i.exec(ua)?.[1]?.trim() ?? "";
+        const model = (asked.model ?? "").trim() || (fromUa.length > 1 ? fromUa : "");
+        return model ? `Android · ${model.slice(0, 40)}` : "Android";
+      }
+      if (/Windows/.test(ua)) return "Windows";
+      if (/Macintosh/.test(ua)) return "Mac";
+      return "";
+    } catch {
+      return "";
+    }
+  })();
+  return deviceCache;
 }

@@ -49,6 +49,8 @@ type LoadResponse = {
   nightNote?: NightNote | null;
   /** "photo": the Photo Checklist screen (CrewPhotoChecklist.tsx, migration 085). Missing / "classic": as before. */
   crewScreen?: "classic" | "photo";
+  /** Photo Checklist: "required" = Finish stays off until every item is handled (migration 097). Missing: "optional". */
+  checklistRule?: "optional" | "required";
 };
 
 type Feature = "checklist" | "supplies" | "problem" | "arrived" | "empty";
@@ -99,6 +101,7 @@ export default function CrewLinkPage() {
   const [shelves, setShelves] = useState(false);
   const [nightNote, setNightNote] = useState<NightNote | null>(null);
   const [crewScreen, setCrewScreen] = useState<"classic" | "photo">("classic");
+  const [checklistRule, setChecklistRule] = useState<"optional" | "required">("optional");
   // The one photo sender for the page: "Send photos" and the route rows' cameras.
   const queue = usePhotoQueue(preview ? "" : code);
   // The admin preview never keeps anything on the phone.
@@ -157,6 +160,7 @@ export default function CrewLinkPage() {
         setTranslations(data.translations ?? {});
         setNightNote(data.nightNote ?? null);
         setCrewScreen(data.crewScreen === "photo" ? "photo" : "classic");
+        setChecklistRule(data.checklistRule === "required" ? "required" : "optional");
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load this link.");
       } finally {
@@ -339,6 +343,7 @@ export default function CrewLinkPage() {
             translations={translations}
             queue={queue}
             preview={Boolean(preview)}
+            checklistRule={checklistRule}
             onFinished={() => {
               if (!preview) storeName(name.trim().slice(0, 80));
             }}

@@ -44,6 +44,7 @@ import NotifySubButton from "../components/notify-sub-button";
 import SendToCwNow from "../components/send-to-cw-now";
 import { checkinComplaintHref } from "@/lib/customerCheckin";
 import SmsCreditBanner from "../components/sms-credit-banner";
+import EmailWorkReportSheet from "../components/email-work-report";
 import { ResponseClock } from "../components/response-clock";
 import styles from "./board.module.css";
 
@@ -139,6 +140,12 @@ export async function postBoard(body: Record<string, unknown>): Promise<Record<s
   return data;
 }
 
+/** A pinned Work Report paper (its link is the report's PDF): the report's id, else null. */
+function workReportIdOf(paper: Paper): number | null {
+  const match = /^\/api\/crew-link\/work-reports\?id=(\d+)&pdf=1$/.exec(paper.href ?? "");
+  return match ? Number(match[1]) : null;
+}
+
 export default function BoardClient({ startTab, phoneOpensMine = false }: { startTab: "board" | "mine"; phoneOpensMine?: boolean }) {
   const [state, setState] = useState<State>("loading");
   const router = useRouter();
@@ -166,6 +173,8 @@ export default function BoardClient({ startTab, phoneOpensMine = false }: { star
   const [whose, setWhose] = useState("");
   // The setup wizard for a new-account pin. The pin's panel closes while it is open and comes back after.
   const [setupFor, setSetupFor] = useState<{ accountId: string; accountName: string; paperKey: string } | null>(null);
+  // A pinned Work Report: "Email to customer" (asks first; never by itself).
+  const [emailReport, setEmailReport] = useState<number | null>(null);
   const changeTab = useBoardTabs(tab, setTab);
 
   // fresh: the board lines itself up with the records right now (back from an extra job marked Done), instead of within 15 seconds.
@@ -539,6 +548,12 @@ export default function BoardClient({ startTab, phoneOpensMine = false }: { star
 
             <div className={styles.sheetButtons}>
               {open.href ? <BigButton onClick={() => openDetails(open)}>{open.href.startsWith("/supply-orders/print") ? "📄 Open order" : open.href.startsWith("/complaints/") ? "Open complaint" : "Open full details"}</BigButton> : null}
+              {/* A pinned Work Report (CW Now Photo Checklist): email the PDF to the customer. */}
+              {workReportIdOf(open) ? (
+                <BigButton kind="second" onClick={() => setEmailReport(workReportIdOf(open))}>
+                  ✉️ Email to customer
+                </BigButton>
+              ) : null}
               {/* A complaint (its own paper or one pinned by hand): tell the sub by email + text. */}
               {complaintKeyOf(open) ? <NotifySubButton key={complaintKeyOf(open)} complaintKey={complaintKeyOf(open)} /> : null}
               {complaintKeyOf(open) ? <SendToCwNow key={`cw-${complaintKeyOf(open)}`} complaintKey={complaintKeyOf(open)} onSent={() => { setOpenKey(""); void load(); }} /> : null}
@@ -630,6 +645,8 @@ export default function BoardClient({ startTab, phoneOpensMine = false }: { star
       {data ? <AddToBoxSheet target={adding} me={data.me.name} onClose={() => setAdding(null)} onAdded={() => void load()} /> : null}
       <CwNowAddSheet open={addingCwNow} onClose={() => setAddingCwNow(false)} onAdded={() => void load()} />
       {data ? <PinSheet open={pinning} data={data} defaultSquare={data.me.squareId} onClose={() => setPinning(false)} onPinned={() => void load()} /> : null}
+      <EmailWorkReportSheet reportId={emailReport} onClose={() => setEmailReport(null)} />
+
       {setupFor ? (
         <OnboardingWizardModal
           accountId={setupFor.accountId}

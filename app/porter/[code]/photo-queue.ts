@@ -62,9 +62,9 @@ import {
   uploadContentType,
   type CrewPhotoTag,
 } from "@/lib/crewPhotos";
-import { phoneLocation, type PhoneLocation } from "@/lib/photoLocation";
+import { phoneLocationResult, type PhoneLocation } from "@/lib/photoLocation";
 import { exifDate } from "@/lib/photoDate";
-import { photoStampLines, type PhotoTimeSource } from "@/lib/photoChecklist";
+import { phoneDeviceName, photoStampLines, stampPlaceLines, stampWhoLine, type PhotoTimeSource } from "@/lib/photoChecklist";
 import { stampOnPhone } from "@/lib/photoStampPhone";
 
 /** Tries by itself before "Try again" shows. */
@@ -96,7 +96,17 @@ type Waiting = {
   visit?: WaitingVisit;
 };
 
-type WaitingVisit = { visitId: string; itemKey: string; timeSource: PhotoTimeSource; addedAt: string; stamped: boolean; stampLine: string };
+type WaitingVisit = {
+  visitId: string;
+  itemKey: string;
+  timeSource: PhotoTimeSource;
+  addedAt: string;
+  stamped: boolean;
+  stampLine: string;
+  /** Camera first (migration 097): the phone ("iPhone") and the street address burned on the stamp ("" = none). */
+  device?: string;
+  gpsAddress?: string;
+};
 
 /** Photo Checklist: what a tile adds (addVisitPhotos). */
 export type VisitPhotoOptions = {
@@ -237,19 +247,44 @@ async function sendChecklist(item: WaitingChecklist): Promise<{ result: "sent" |
   }
 }
 
-/** The other account the phone seems to be at (the server decides), or null. No signal: null. */
-async function checkOtherAccount(code: string, at: PhoneLocation): Promise<string | null> {
+/**
+ * The other account the phone seems to be at (the server decides), and, for
+ * the Photo Checklist stamp (`address`), the street address there. No signal:
+ * nothing. The address is kept for the same spot (about 10 m) while the page
+ * is open, so taking photo after photo asks once.
+ */
+const addressCache = new Map<string, string>();
+const spotKey = (at: PhoneLocation) => `${at.lat.toFixed(4)},${at.lng.toFixed(4)}`;
+async function askWhere(code: string, at: PhoneLocation, address: boolean): Promise<{ otherAccount: string | null; address: string }> {
+  const known = addressCache.get(spotKey(at));
   try {
-    const response = await fetch(`/api/porter-checklist/${encodeURIComponent(code)}/photos/where`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lat: at.lat, lng: at.lng }),
-    });
-    const data = (await response.json().catch(() => null)) as { otherAccount?: string | null } | null;
-    return typeof data?.otherAccount === "string" && data.otherAccount ? data.otherAccount : null;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return { otherAccount: null, address: known ?? "" };
+    const response = await withTimeout(
+      fetch(`/api/porter-checklist/${encodeURIComponent(code)}/photos/where`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat: at.lat, lng: at.lng, accuracy: Math.round(at.accuracyM), address: address && known === undefined }),
+      }),
+      5000
+    );
+    const data = (await response.json().catch(() => null)) as { otherAccount?: string | null; address?: string } | null;
+    const found = typeof data?.address === "string" ? data.address.trim() : "";
+    if (address && known === undefined && response.ok) addressCache.set(spotKey(at), found);
+    return { otherAccount: typeof data?.otherAccount === "string" && data.otherAccount ? data.otherAccount : null, address: known ?? found };
   } catch {
-    return null;
+    return { otherAccount: null, address: known ?? "" };
   }
+}
+
+/** Camera first: photos tapped to an item while they were on their way, moved once they are in (pump). */
+const retagAfterSend = new Map<string, { visitId: string; itemKey: string; itemLabel: string }>();
+function sendTag(code: string, tag: { visitId: string; itemKey: string; itemLabel: string }, ids: string[]) {
+  if (!ids.length) return;
+  void fetch(`/api/porter-checklist/${encodeURIComponent(code)}/photos/tag`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...tag, clientIds: ids }),
+  }).catch(() => undefined);
 }
 
 /* ---------- sending ---------- */
@@ -316,6 +351,8 @@ async function sendOne(item: Waiting, onPercent: (percent: number) => void): Pro
       form.append("addedAt", item.visit.addedAt);
       form.append("stamped", item.visit.stamped ? "1" : "0");
       form.append("stampLine", item.visit.stampLine);
+      form.append("device", item.visit.device ?? "");
+      form.append("gpsAddress", item.visit.gpsAddress ?? "");
     }
     if (item.location) {
       form.append("lat", String(item.location.lat));
@@ -399,6 +436,8 @@ export type PhotoQueueState = {
   checklistsFailed: number;
   /** "You seem to be at <this account>": the phone is near another account and far from this link's. */
   otherAccount: string | null;
+  /** The phone said no to its location (turned off for this site or the whole phone). */
+  locationOff: boolean;
   /** Files tried 3 times with no luck: still on the phone, waiting for "Try again". */
   stuck: number;
   /** Each file of this round, for the screen. */
@@ -423,6 +462,7 @@ export function usePhotoQueue(code: string) {
     checklistsSent: 0,
     checklistsFailed: 0,
     otherAccount: null,
+    locationOff: false,
     stuck: 0,
     items: [],
   });
@@ -515,6 +555,10 @@ export function usePhotoQueue(code: string) {
         }
         tries.current.delete(item.id);
         await dropWaiting(item.id);
+        // Camera first: tapped to an item while it was on its way: moved there now that it is in.
+        const retag = retagAfterSend.get(item.id);
+        retagAfterSend.delete(item.id);
+        if (retag && outcome.result === "sent" && retag.itemKey !== item.visit?.itemKey) sendTag(code, retag, [item.id]);
         setItem(item.id, { status: outcome.result === "sent" ? "sent" : "failed", percent: null });
         setState((current) => ({
           ...current,
@@ -620,15 +664,21 @@ export function usePhotoQueue(code: string) {
         return { ...current, preparing: current.preparing + files.length };
       });
       // Where the phone is, once for the batch, while the first photo is made ready.
-      const where = phoneLocation().then((location) => {
+      // Photo Checklist: also the street address for the stamp (asked with the
+      // "You seem to be at" check; none with no signal: the GPS line still shows).
+      const where = phoneLocationResult().then(async ({ location, denied }) => {
         try {
           localStorage.setItem(LOCATION_ASKED_KEY, "1");
         } catch {
           // best-effort: the note may show once more
         }
-        if (location && code) void checkOtherAccount(code, location).then((otherAccount) => setState((current) => ({ ...current, otherAccount })));
-        return location;
+        setState((current) => (current.locationOff === denied ? current : { ...current, locationOff: denied }));
+        if (!location || !code) return { location, address: "" };
+        const asked = askWhere(code, location, Boolean(visitOptions));
+        void asked.then(({ otherAccount }) => setState((current) => ({ ...current, otherAccount })));
+        return { location, address: visitOptions ? (await asked).address : "" };
       });
+      const device = visitOptions ? await phoneDeviceName() : "";
       const never = (why: CrewPhotoFail) => setState((current) => ({ ...current, preparing: Math.max(0, current.preparing - 1), failed: [...current.failed, why] }));
       for (const file of files) {
         const id = newId();
@@ -650,7 +700,11 @@ export function usePhotoQueue(code: string) {
             timeSource = "added_later";
           }
         }
-        const stampLines = visitOptions ? photoStampLines({ at: takenAt, timeSource, placeName: visitOptions.placeName, itemLabel: visitOptions.itemLabel, personName: name }) : [];
+        // Photo Checklist: the stamp needs where the phone is first (the photo waits for it, 10 seconds at most).
+        const place = visitOptions ? await where : null;
+        const stampLines = visitOptions
+          ? photoStampLines({ at: takenAt, timeSource, placeName: visitOptions.placeName, itemLabel: visitOptions.itemLabel, personName: name, placeLines: stampPlaceLines(place?.address ?? "", place?.location ?? null), device })
+          : [];
         let stamped = false;
         let ready: Pick<Waiting, "kind" | "full" | "thumb" | "ext">;
         if (isVideoFile(file)) {
@@ -692,9 +746,9 @@ export function usePhotoQueue(code: string) {
             ready = { kind: "raw", full: file, thumb: null, ext };
           }
         }
-        const location = await where;
+        const { location, address } = await where;
         const visit: WaitingVisit | undefined = visitOptions
-          ? { visitId: visitOptions.visitId, itemKey: visitOptions.itemKey, timeSource, addedAt, stamped, stampLine: [visitOptions.itemLabel.trim(), name.trim()].filter(Boolean).join(" · ") }
+          ? { visitId: visitOptions.visitId, itemKey: visitOptions.itemKey, timeSource, addedAt, stamped, stampLine: stampWhoLine(visitOptions.itemLabel, name, device), device, gpsAddress: address }
           : undefined;
         const waiting: Waiting = { id, code, name, tag, takenAt, ...ready, addedAt: Date.now(), location, ...(caption ? { caption } : {}), ...(visit ? { visit } : {}) };
         await saveWaiting(waiting);
@@ -747,7 +801,39 @@ export function usePhotoQueue(code: string) {
 
   const dismissOtherAccount = useCallback(() => setState((current) => ({ ...current, otherAccount: null })), []);
 
-  return { state, add, addVisitPhotos, addChecklist, dismissOtherAccount, retry };
+  /**
+   * Camera first: photos taken with the big Take Photo button (saved as extra
+   * photos), then tapped to a checklist item. The ones still on the phone are
+   * changed there (they go with the item); the ones already sent are moved on
+   * the server (a missed call loses nothing: the checklist's own list decides
+   * the Work Report).
+   */
+  const retagVisitPhotos = useCallback(
+    async (ids: string[], tag: { visitId: string; itemKey: string; itemLabel: string }) => {
+      if (!code || ids.length === 0) return;
+      const waiting = (await listWaiting(code)).filter((each) => ids.includes(each.id) && each.visit);
+      for (const each of waiting) {
+        const visit = each.visit!;
+        await saveWaiting({ ...each, caption: tag.itemLabel, visit: { ...visit, itemKey: tag.itemKey, stampLine: stampWhoLine(tag.itemLabel, each.name, visit.device ?? "") } });
+        // It may be on its way right now with the old item: moved once it is in.
+        retagAfterSend.set(each.id, tag);
+      }
+      sendTag(code, tag, ids.filter((id) => !waiting.some((each) => each.id === id)));
+    },
+    [code]
+  );
+
+  /** "I turned it on": asks the phone for its location again; locationOff follows the answer. */
+  const recheckLocation = useCallback(async (): Promise<boolean> => {
+    const { location, denied } = await phoneLocationResult();
+    setState((current) => ({ ...current, locationOff: denied }));
+    return Boolean(location);
+  }, []);
+
+  /** The phone already says location is blocked for this site (where it can tell): the box shows before the first photo. */
+  const markLocationOff = useCallback(() => setState((current) => (current.locationOff ? current : { ...current, locationOff: true })), []);
+
+  return { state, add, addVisitPhotos, addChecklist, dismissOtherAccount, retry, retagVisitPhotos, recheckLocation, markLocationOff };
 }
 
 export type PhotoQueue = ReturnType<typeof usePhotoQueue>;

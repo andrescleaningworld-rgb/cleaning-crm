@@ -32,6 +32,8 @@ import { siteCheckOf, type PhoneLocation } from "@/lib/photoLocation";
 import { stampPhoto } from "@/lib/photoStamp";
 import { accountPlace } from "@/lib/pg/nearby-accounts";
 import { tagVisitPhoto, type VisitPhotoDetails } from "@/lib/pg/photo-checklist";
+import { stampPlaceLines } from "@/lib/photoChecklist";
+import { reverseGeocode } from "@/lib/geocoding";
 
 const clean = (value: unknown) => String(value ?? "").trim();
 const typed = async <T,>(query: PromiseLike<unknown>): Promise<T> => (await query) as T;
@@ -159,17 +161,30 @@ async function addStampedCrewPhoto(input: Parameters<typeof addCrewPhoto>[0], so
   const place = await accountPlace(input.accountId).catch(() => null);
   const location = input.location ?? null;
   const { check, distanceFt } = siteCheckOf(location, place?.point ?? null);
-  const visit = input.visit ?? null;
+  let visit = input.visit ?? null;
+  // Photo Checklist (097): the street address where it was taken. The phone
+  // sends it when it had signal; else it is worked out here: the account's
+  // own address on site, else Google's address for the point.
+  if (visit && location && !visit.gpsAddress?.trim()) {
+    const address = check === "on_site" ? place?.address || "" : ((await reverseGeocode(location.lat, location.lng).catch(() => null)) ?? "");
+    visit = { ...visit, gpsAddress: address };
+  }
   const takenAt = photoMoment(input.takenAt, Boolean(visit));
   const original = Buffer.from(await input.full.arrayBuffer());
   // Stamped on the phone already (Photo Checklist): kept as it came, once.
   // Otherwise the server stamps it: the server's time, or on the Photo
-  // Checklist the photo's own time with the item and the person's name.
+  // Checklist the photo's own time, where it was taken, the item, the
+  // person's name and the phone.
   const stamped = visit?.stamped
     ? null
     : await stampPhoto(
         original,
-        { at: visit ? new Date(takenAt) : uploadedAt, accountName: place?.name || input.accountName, address: visit ? "" : (place?.address ?? ""), extra: visit?.stampLine ?? "" },
+        {
+          at: visit ? new Date(takenAt) : uploadedAt,
+          accountName: place?.name || input.accountName,
+          address: visit ? stampPlaceLines(visit.gpsAddress ?? "", location).join(" · ") : (place?.address ?? ""),
+          extra: visit?.stampLine ?? "",
+        },
         CREW_THUMB_SIZE
       );
 

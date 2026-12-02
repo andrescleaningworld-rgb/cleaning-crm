@@ -125,3 +125,31 @@ export async function geocodeAddress(address: string): Promise<GeocodeOutcome> {
 
   return { ok: true, latitude: location.lat, longitude: location.lng };
 }
+
+/**
+ * The street address Google gives for a point (reverse geocoding), for the
+ * CW Now Photo Checklist stamp: "123 Main St, Brooklyn, NY 11201". null when
+ * the key is missing, nothing is found or Google is slow (4 seconds by
+ * default). Never throws; the key never leaves this function.
+ */
+export async function reverseGeocode(lat: number, lng: number, timeoutMs = 4000): Promise<string | null> {
+  const apiKey = process.env.GOOGLE_GEOCODING_API_KEY;
+  if (!apiKey || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat.toFixed(6)},${lng.toFixed(6)}&result_type=street_address|premise&key=${apiKey}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { status?: string; results?: Array<{ formatted_address?: string }> };
+    if (data.status !== "OK") return null;
+    const address = String(data.results?.[0]?.formatted_address ?? "")
+      .replace(/,\s*USA$/i, "")
+      .trim();
+    return address ? address.slice(0, 200) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
