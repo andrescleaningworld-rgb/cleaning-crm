@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { BigButton, EmptyState, ErrorBox, Screen, SkeletonList } from "@/app/ui";
-import { EXTRA_JOBS_RULE, IN_HOUSE_WORK_ORDER, NO_CHARGE_LONG, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, statusLabel, type ExtraJob, type ExtraJobAccount } from "@/lib/extraJobs";
+import { EXTRA_JOBS_RULE, IN_HOUSE_WORK_ORDER, NO_CHARGE_LONG, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, statusLabel, subPayLabel, type ExtraJob, type ExtraJobAccount } from "@/lib/extraJobs";
 import styles from "../../extra-jobs.module.css";
 
 type State = "loading" | "off" | "missing" | "failed" | "ready";
@@ -114,7 +114,7 @@ export default function WorkOrder({ id, copy }: { id: string; copy: "sub" | "off
                 ) : (
                   <div>
                     <dt>Sub pay</dt>
-                    <dd>{money(job.subPay)}</dd>
+                    <dd>{subPayLabel(job)}</dd>
                   </div>
                 )}
                 <div>

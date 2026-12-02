@@ -201,7 +201,7 @@ export default function ExtraJobForm({ accountId: startAccountId = "", editId = 
         setNoChargeChoice(job.noCharge);
         setHadSale(Boolean(job.saleId));
         setSubId(job.inHouse ? IN_HOUSE_CHOICE : job.subId);
-        setSubPay(job.inHouse ? "" : String(job.subPay));
+        setSubPay(job.inHouse || job.subPay === null ? "" : String(job.subPay));
         setCrewNames(job.crewNames);
         setSoldBy(job.soldBy);
         setCommissionType(job.commissionType);
@@ -273,7 +273,8 @@ export default function ExtraJobForm({ accountId: startAccountId = "", editId = 
       // In-house: no sub and no sub pay; "Who did it" instead.
       subId: inHouse ? "" : (sub?.id ?? ""),
       subName: inHouse ? "" : (sub?.name ?? ""),
-      subPay: inHouse ? 0 : subPay.trim() === "" ? Number.NaN : Number(subPay),
+      // No charge: a blank Sub pay is kept empty (null), not $0 (migration 099). Customer pays: it is required.
+      subPay: inHouse ? 0 : subPay.trim() === "" ? (noCharge ? null : Number.NaN) : Number(subPay),
       inHouse,
       crewNames: inHouse ? crewNames.trim() : "",
       noCharge,
@@ -446,7 +447,7 @@ export default function ExtraJobForm({ accountId: startAccountId = "", editId = 
               </div>
               {noCharge ? (
                 <span className="ui-hint">
-                  {inHouse ? "Nothing is billed." : "The sub still gets paid: enter the sub pay below."} When it is done, the office is told &quot;No charge&quot; so nobody invoices it.
+                  {inHouse ? "Nothing is billed." : "The sub still gets paid: enter the sub pay below, or leave it blank if it is not decided yet."} When it is done, the office is told &quot;No charge&quot; so nobody invoices it.
                   {hadSale ? " Its Sale is cancelled when you save." : ""}
                 </span>
               ) : null}
@@ -492,7 +493,7 @@ export default function ExtraJobForm({ accountId: startAccountId = "", editId = 
             {inHouse ? (
               <Field label="Who did it" hint="Crew member names. No sub pay for an in-house job." optional maxLength={200} autoComplete="off" value={crewNames} disabled={saving} onChange={(event) => setCrewNames(event.target.value)} />
             ) : (
-              <Field label="Sub pay ($)" hint={isEmbedded ? "The sub sees this." : undefined} type="number" inputMode="decimal" min={0} step="0.01" placeholder="0.00" value={subPay} disabled={saving} onChange={(event) => setSubPay(event.target.value)} />
+              <Field label="Sub pay ($)" optional={noCharge} hint={noCharge ? "Optional. Leave blank if it is not decided yet: the office checks with the account manager before paying." : isEmbedded ? "The sub sees this." : undefined} type="number" inputMode="decimal" min={0} step="0.01" placeholder="0.00" value={subPay} disabled={saving} onChange={(event) => setSubPay(event.target.value)} />
             )}
           </div>
 

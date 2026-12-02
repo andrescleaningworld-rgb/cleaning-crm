@@ -51,10 +51,19 @@ export const STATUS_LABEL: Record<ExtraJobStatus, string> = { setup: "Set up", d
  */
 export const NO_CHARGE = "No charge";
 export const NO_CHARGE_LONG = "No charge to customer";
-export const noChargeOfficeLabel = (job: { inHouse: boolean }) => (job.inHouse ? "No charge — do not invoice" : "No charge — sub pay only");
+export const noChargeOfficeLabel = (job: { inHouse: boolean; subPay: number | null }) =>
+  job.inHouse ? "No charge — do not invoice" : job.subPay === null ? "No charge — no sub pay entered" : "No charge — sub pay only";
+
+/** No charge job with the Sub pay box left blank (migration 099): the office checks with the account manager before paying. */
+export const NO_SUB_PAY = "Not entered";
+export const NO_SUB_PAY_CHECK = "Check with the account manager before paying the sub.";
+
+/** The sub pay, or "Not entered" when it was left blank on a No charge job. */
+export const subPayLabel = (job: { subPay: number | null }) => (job.subPay === null ? NO_SUB_PAY : money(job.subPay));
 
 /** The status in words: a done No charge job is "Sub pay only", not "Ready to invoice" (its own tab on the list). */
-export const statusLabel = (job: { status: ExtraJobStatus; noCharge: boolean }) => (job.status === "done" && job.noCharge ? "Done · Sub pay only" : STATUS_LABEL[job.status]);
+export const statusLabel = (job: { status: ExtraJobStatus; noCharge: boolean; inHouse?: boolean; subPay?: number | null }) =>
+  job.status === "done" && job.noCharge ? (!job.inHouse && job.subPay === null ? "Done · No sub pay entered" : "Done · Sub pay only") : STATUS_LABEL[job.status];
 
 /** The customer price, or "No charge". */
 export const priceLabel = (job: { customerPrice: number; noCharge: boolean }) => (job.noCharge ? NO_CHARGE : money(job.customerPrice));
@@ -96,7 +105,8 @@ export type ExtraJob = {
   customerPrice: number;
   subId: string;
   subName: string;
-  subPay: number;
+  /** null: left blank on a No charge job (migration 099); the office checks with the account manager before paying. */
+  subPay: number | null;
   /** Done by Cleaning World's own crew, not a sub (migration 067). Then subId and subName are "" and subPay is 0. */
   inHouse: boolean;
   /** In-house only, optional: who on the crew did it. */
@@ -146,7 +156,8 @@ export type NewExtraJob = {
   customerPrice: number;
   subId: string;
   subName: string;
-  subPay: number;
+  /** null: left blank, only on a No charge job (migration 099). */
+  subPay: number | null;
   /** In-house (migration 067): no sub and no sub pay. Left out = a sub job. */
   inHouse?: boolean;
   crewNames?: string;
@@ -177,7 +188,8 @@ export type FormChoices = {
   noChargeOn?: boolean;
 };
 
-export type PayRow = { subId: string; subName: string; jobs: ExtraJob[]; total: number };
+/** total: the sub pay that was entered; notEntered: No charge jobs with no sub pay yet (check with the account manager). */
+export type PayRow = { subId: string; subName: string; jobs: ExtraJob[]; total: number; notEntered: number };
 
 export function money(value: number): string {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number.isFinite(value) ? value : 0);
@@ -246,7 +258,8 @@ export function checkNewExtraJob(job: NewExtraJob): string {
   // No charge: no price, nobody sold it, no commission. The sub pay is still needed.
   if (!job.noCharge && (!Number.isFinite(job.customerPrice) || job.customerPrice <= 0)) return "Enter the customer price.";
   if (!job.inHouse && !job.subName.trim()) return "Pick the sub.";
-  if (!job.inHouse && (!Number.isFinite(job.subPay) || job.subPay < 0)) return "Enter the sub pay.";
+  // Sub pay: required when the customer pays. On a No charge job it may be left blank (null).
+  if (!job.inHouse && !(job.noCharge && job.subPay === null) && (job.subPay === null || !Number.isFinite(job.subPay) || job.subPay < 0)) return "Enter the sub pay.";
   if (job.noCharge) return "";
   if (!job.soldBy.trim()) return "Pick who sold it.";
   if (job.commissionType === "recurring") {

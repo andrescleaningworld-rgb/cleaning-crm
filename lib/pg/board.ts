@@ -331,7 +331,7 @@ async function syncExtraJobs(): Promise<void> {
   `);
   // Done: "(ready to invoice)", or for a No charge job "(No charge — sub pay only)" so nobody invoices it.
   const doneWords = noCharge
-    ? `CASE WHEN j.no_charge THEN CASE WHEN ${inHouse ? "j.performed_by = 'in_house'" : "false"} THEN ' (No charge — do not invoice)' ELSE ' (No charge — sub pay only)' END ELSE ' (ready to invoice)' END`
+    ? `CASE WHEN j.no_charge THEN CASE WHEN ${inHouse ? "j.performed_by = 'in_house'" : "false"} THEN ' (No charge — do not invoice)' WHEN j.sub_pay IS NULL THEN ' (No charge — no sub pay entered)' ELSE ' (No charge — sub pay only)' END ELSE ' (ready to invoice)' END`
     : `' (ready to invoice)'`;
   await sql.query(`
     UPDATE handoff_items h SET

@@ -711,10 +711,11 @@ async function subPayFor(rows: Pick<TaskRow, "id" | "extra_job_id" | "sub_id">[]
   const out = new Map<number, number>();
   const linked = rows.filter((row) => row.extra_job_id);
   if (linked.length === 0) return out;
-  const jobs = (await getSql()`SELECT id, sub_id, sub_pay FROM extra_jobs WHERE id = ANY(${linked.map((row) => Number(row.extra_job_id))}::bigint[])`) as { id: string | number; sub_id: string; sub_pay: string | number }[];
+  const jobs = (await getSql()`SELECT id, sub_id, sub_pay FROM extra_jobs WHERE id = ANY(${linked.map((row) => Number(row.extra_job_id))}::bigint[])`) as { id: string | number; sub_id: string; sub_pay: string | number | null }[];
   for (const row of linked) {
     const job = jobs.find((entry) => Number(entry.id) === Number(row.extra_job_id));
-    if (job && clean(job.sub_id) === clean(row.sub_id)) out.set(Number(row.id), Number(job.sub_pay) || 0);
+    // No sub pay entered yet (a No charge job, migration 099): nothing is shown, never $0.
+    if (job && job.sub_pay !== null && clean(job.sub_id) === clean(row.sub_id)) out.set(Number(row.id), Number(job.sub_pay) || 0);
   }
   return out;
 }
@@ -726,9 +727,9 @@ export async function taskPreviewFacts(input: { accountId: string; byStaffId: st
   const [location, contact, jobs] = await Promise.all([
     todoLocation(input.accountId, "").catch(() => ""),
     taskContact({ created_by_staff_id: input.byStaffId, account_id: input.accountId }),
-    input.jobId && /^\d+$/.test(input.jobId) ? (getSql()`SELECT sub_pay FROM extra_jobs WHERE id = ${Number(input.jobId)} AND account_id = ${input.accountId} LIMIT 1` as unknown as Promise<{ sub_pay: string | number }[]>) : Promise.resolve([]),
+    input.jobId && /^\d+$/.test(input.jobId) ? (getSql()`SELECT sub_pay FROM extra_jobs WHERE id = ${Number(input.jobId)} AND account_id = ${input.accountId} LIMIT 1` as unknown as Promise<{ sub_pay: string | number | null }[]>) : Promise.resolve([]),
   ]);
-  return { location, contact, youGetPaid: jobs[0] ? Number(jobs[0].sub_pay) || 0 : null };
+  return { location, contact, youGetPaid: jobs[0] && jobs[0].sub_pay !== null ? Number(jobs[0].sub_pay) || 0 : null };
 }
 
 export const aiTaskPageOn = async () => rolloutOn("AI_TASK_PAGE") && (await cwNowTasksReady()) && (await cwNowLinksReady());

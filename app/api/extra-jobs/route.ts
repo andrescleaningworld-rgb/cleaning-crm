@@ -22,6 +22,7 @@ import {
   commissionTypeReady,
   listExtraJobs,
   noChargeReady,
+  subPayBlankReady,
   stampEmailed,
   updateExtraJob,
 } from "@/lib/pg/extra-jobs";
@@ -96,6 +97,10 @@ export async function POST(request: NextRequest) {
       // No charge to customer (migration 098): no price, no Who sold it, no Sale. The sub pay is still needed.
       const noCharge = body.noCharge === true;
       if (noCharge && !(await noChargeReady())) return refuse("No charge is not set up in this database yet. Enter the customer price.", 409);
+      const blankPay = body.subPay === null || body.subPay === undefined || clean(body.subPay) === "";
+      // Customer pays: the sub pay is required (a blank never becomes $0).
+      if (!inHouse && blankPay && !noCharge) return refuse("Enter the sub pay.");
+      if (noCharge && blankPay && !inHouse && !(await subPayBlankReady())) return refuse("Enter the sub pay. Leaving it blank works once database update 099 is in.", 409);
       // One-time 10% / Recurring 4% (migration 078). Left out = One-time. Never Recurring with No charge.
       const commissionType = !noCharge && clean(body.commissionType) === "recurring" ? "recurring" : "one_time";
       if (commissionType === "recurring" && !(await commissionTypeReady())) return refuse("Recurring is not set up in this database yet. Pick One-time.", 409);
@@ -108,7 +113,8 @@ export async function POST(request: NextRequest) {
         customerPrice: noCharge ? 0 : Math.round(Number(body.customerPrice) * 100) / 100,
         subId: inHouse ? "" : clean(body.subId),
         subName: inHouse ? "" : clean(body.subName),
-        subPay: inHouse ? 0 : Math.round(Number(body.subPay) * 100) / 100,
+        // No charge: the Sub pay box may be left blank (kept empty, not $0; migration 099).
+        subPay: inHouse ? 0 : noCharge && blankPay ? null : Math.round(Number(body.subPay) * 100) / 100,
         inHouse,
         crewNames: inHouse ? clean(body.crewNames) : "",
         noCharge,

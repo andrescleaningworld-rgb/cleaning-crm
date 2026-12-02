@@ -5,7 +5,7 @@
 
 import { sendInternalNotification, type EmailAttachment } from "@/lib/email";
 import { absoluteFileLink, openStoredFile } from "@/lib/files";
-import { IN_HOUSE_LONG, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, type ExtraJob } from "@/lib/extraJobs";
+import { IN_HOUSE_LONG, NO_SUB_PAY_CHECK, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, type ExtraJob } from "@/lib/extraJobs";
 
 const MAX_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
@@ -21,7 +21,7 @@ function facts(job: ExtraJob): string[] {
     // No charge (migration 098): said plainly, so nobody invoices it.
     job.noCharge ? `Customer price: ${noChargeOfficeLabel(job)}` : `Customer price: ${money(job.customerPrice)}`,
     // In-house: our own crew, so there is no sub and no sub pay.
-    ...(job.inHouse ? [`Sub: ${IN_HOUSE_LONG}`, ...(job.crewNames ? [`Who did it: ${job.crewNames}`] : [])] : [`Sub: ${job.subName}`, `Sub pay: ${money(job.subPay)}`]),
+    ...(job.inHouse ? [`Sub: ${IN_HOUSE_LONG}`, ...(job.crewNames ? [`Who did it: ${job.crewNames}`] : [])] : [`Sub: ${job.subName}`, job.subPay === null ? `Sub pay: not entered. ${NO_SUB_PAY_CHECK}` : `Sub pay: ${money(job.subPay)}`]),
     `Manager: ${job.createdBy}`,
     ...(job.noCharge ? [] : [`Sold by: ${job.soldBy}`]),
     `Came in by: ${SOURCE_LABEL[job.source]}`,
@@ -90,7 +90,7 @@ export async function sendExtraJobDone(job: ExtraJob, origin: string): Promise<b
     job.noCharge ? `Extra job done, ${noChargeOfficeLabel(job)}: ${job.accountName} (${job.jobNumber})` : `Extra job done, ready to invoice: ${job.accountName} (${job.jobNumber})`,
     [
       job.noCharge
-        ? `This extra job is done. ${noChargeOfficeLabel(job)}. Do not invoice the customer.${job.inHouse ? "" : " Pay the sub as usual (Extra jobs to pay)."}`
+        ? `This extra job is done. ${noChargeOfficeLabel(job)}. Do not invoice the customer.${job.inHouse ? "" : job.subPay === null ? ` ${NO_SUB_PAY_CHECK}` : " Pay the sub as usual (Extra jobs to pay)."}`
         : "This extra job is done. It is ready to invoice.",
       "",
       ...facts(job),

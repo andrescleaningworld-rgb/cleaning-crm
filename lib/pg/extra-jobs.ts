@@ -106,6 +106,22 @@ export async function noChargeReady(): Promise<boolean> {
   return noChargeOn;
 }
 
+let subPayBlankOn = false;
+
+/** True once migration 099 is in: a No charge job's sub pay may be saved empty. Until then it is still required. */
+export async function subPayBlankReady(): Promise<boolean> {
+  if (subPayBlankOn) return true;
+  try {
+    const rows = (await getSql()`
+      SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'extra_jobs' AND column_name = 'sub_pay' AND is_nullable = 'YES') AS ok
+    `) as { ok: boolean }[];
+    subPayBlankOn = rows[0]?.ok === true;
+  } catch {
+    subPayBlankOn = false;
+  }
+  return subPayBlankOn;
+}
+
 /** The commission as saved: Recurring keeps its two dates, One-time has none. */
 function commissionOf(input: { commissionType?: ExtraJobCommission; recurringStartDate?: string; recurringEndDate?: string }) {
   const type: ExtraJobCommission = input.commissionType === "recurring" ? "recurring" : "one_time";
@@ -139,7 +155,7 @@ type JobRow = {
   customer_price: string;
   sub_id: string;
   sub_name: string;
-  sub_pay: string;
+  sub_pay: string | null;
   performed_by: string;
   crew_names: string;
   no_charge: boolean;
@@ -198,7 +214,8 @@ function toJob(row: JobRow): ExtraJob {
     customerPrice: Number(row.customer_price) || 0,
     subId: row.sub_id,
     subName: row.sub_name,
-    subPay: Number(row.sub_pay) || 0,
+    // Empty (migration 099): left blank on a No charge job.
+    subPay: row.sub_pay === null ? null : Number(row.sub_pay) || 0,
     inHouse: row.performed_by === "in_house",
     crewNames: row.crew_names ?? "",
     noCharge: row.no_charge === true,
@@ -586,7 +603,9 @@ export async function cancelExtraJob(id: string, by: string, reason: string): Pr
 /**
  * "Extra jobs to pay": the Done jobs whose job date is in the pay period,
  * per sub. Jobs that are not in the app, or not marked Done, are not here.
- * In-house jobs are not here either: no sub is paid for them.
+ * In-house jobs are not here either: no sub is paid for them. A No charge job
+ * with no sub pay entered (migration 099) is listed as "Not entered" and left
+ * out of the total.
  */
 export async function getPayReport(from: string, to: string): Promise<PayRow[]> {
   const sql = getSql();
@@ -595,9 +614,11 @@ export async function getPayReport(from: string, to: string): Promise<PayRow[]> 
   for (const job of rows.map(toJob)) {
     if (job.inHouse) continue;
     const key = job.subId || job.subName.toLowerCase();
-    const row = bySub.get(key) ?? { subId: job.subId, subName: job.subName, jobs: [], total: 0 };
+    const row = bySub.get(key) ?? { subId: job.subId, subName: job.subName, jobs: [], total: 0, notEntered: 0 };
     row.jobs.push(job);
-    row.total = Math.round((row.total + job.subPay) * 100) / 100;
+    // A No charge job with no sub pay entered: listed, not added (the office checks with the account manager first).
+    if (job.subPay === null) row.notEntered += 1;
+    else row.total = Math.round((row.total + job.subPay) * 100) / 100;
     bySub.set(key, row);
   }
   return [...bySub.values()];

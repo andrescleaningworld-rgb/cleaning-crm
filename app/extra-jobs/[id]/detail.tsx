@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BigButton, CHEER, Card, EmptyState, ErrorBox, Screen, Sheet, SkeletonList, StatusPill, TextAreaField, friendlyDate, showToast } from "@/app/ui";
-import { ESTIMATE_BADGE, IN_HOUSE_LONG, NO_CHARGE_LONG, commissionLabel, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, statusLabel, type ExtraJob } from "@/lib/extraJobs";
+import { ESTIMATE_BADGE, IN_HOUSE_LONG, NO_CHARGE_LONG, NO_SUB_PAY, NO_SUB_PAY_CHECK, commissionLabel, SOURCE_LABEL, dayLabel, money, noChargeOfficeLabel, statusLabel, type ExtraJob } from "@/lib/extraJobs";
 import AccountLink from "../../components/AccountLink";
 import SendToCwNow from "../../components/send-to-cw-now";
 import { ESTIMATE_ACCEPT, EstimateList, uploadEstimate } from "../estimates";
@@ -219,7 +219,7 @@ export default function ExtraJobDetail({ id }: { id: string }) {
               ) : (
                 <div>
                   <dt>Sub pay</dt>
-                  <dd>{money(job.subPay)}</dd>
+                  <dd>{job.subPay === null ? `${NO_SUB_PAY}. ${NO_SUB_PAY_CHECK}` : money(job.subPay)}</dd>
                 </div>
               )}
               <div>
