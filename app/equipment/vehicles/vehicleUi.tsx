@@ -5,7 +5,7 @@
 // screens (app/equipment/ui.tsx).
 import { useEffect, useState } from "react";
 import type { Vehicle, VehicleServiceItem, VehicleServiceLog } from "@/lib/vehiclesDb";
-import { DUE_RANK, computeDue, isOilChangeItem, oilStatus, todayInCompanyTz, type DueInfo, type DueLevel, type OilStatus } from "@/lib/vehicleDue";
+import { DUE_RANK, computeDue, reminderStatus, todayInCompanyTz, type DueInfo, type DueLevel, type ReminderStatus } from "@/lib/vehicleDue";
 import type { Staff } from "../types";
 import { BigButton, EquipmentPhoto, ErrorNote, PhotoUploadButton, inputClass } from "../ui";
 
@@ -23,23 +23,43 @@ export function dueForVehicle(vehicle: Vehicle, items: VehicleServiceItem[]): { 
     .sort((a, b) => DUE_RANK[b.due.level] - DUE_RANK[a.due.level] || a.item.sortOrder - b.item.sortOrder);
 }
 
-// The oil change countdown for this vehicle, by mileage only ("Next oil
-// change at 52,000 mi — 400 mi left"). null = no oil change reminder.
-export function oilDue(vehicle: Vehicle, items: VehicleServiceItem[]): OilStatus | null {
-  const oil = items.find((item) => item.vehicleId === vehicle.id && item.active && isOilChangeItem(item));
-  return oil ? oilStatus(oil, vehicle.currentMileage) : null;
+export type ReminderRow = { item: VehicleServiceItem; status: ReminderStatus };
+
+// Every reminder of this vehicle (on ones first, worst first), with its countdown.
+export function reminderRows(vehicle: Vehicle, items: VehicleServiceItem[]): ReminderRow[] {
+  return items
+    .filter((item) => item.vehicleId === vehicle.id)
+    .map((item) => ({ item, status: reminderStatus(item, vehicle.currentMileage) }))
+    .sort(
+      (a, b) =>
+        Number(b.item.active) - Number(a.item.active) ||
+        DUE_RANK[b.status.level] - DUE_RANK[a.status.level] ||
+        a.item.sortOrder - b.item.sortOrder ||
+        a.item.id - b.item.id
+    );
 }
 
-// The badge on a vehicle card: green OK, yellow due soon (within 500 mi), red overdue.
-export function OilBadge({ level }: { level: DueLevel }) {
+export type VehicleDueSummary = { level: DueLevel; due: ReminderRow[]; worst: ReminderRow | null };
+
+// For the card: the worst status of the ON reminders, and which ones are due (overdue first). null = no reminder on.
+export function vehicleDue(vehicle: Vehicle, items: VehicleServiceItem[]): VehicleDueSummary | null {
+  const on = reminderRows(vehicle, items).filter((row) => row.item.active);
+  if (on.length === 0) return null;
+  const worst = on[0];
+  return { level: worst.status.level, due: on.filter((row) => row.status.level === "red" || row.status.level === "amber"), worst };
+}
+
+// The badge on a vehicle card: green OK, yellow due soon (500 mi / 30 days), red overdue, with what is due.
+export function ReminderBadge({ summary }: { summary: VehicleDueSummary }) {
   const style: Record<DueLevel, string> = {
     green: "bg-green-600 text-white",
     amber: "bg-amber-400 text-amber-950",
     red: "bg-red-600 text-white",
     gray: "bg-gray-200 text-gray-700",
   };
-  const words: Record<DueLevel, string> = { green: "Oil OK", amber: "Oil due soon", red: "Oil overdue", gray: "Oil: not logged" };
-  return <span className={`inline-flex items-center rounded-full px-3 py-1 text-base font-black ${style[level]}`}>{words[level]}</span>;
+  const names = summary.due.map((row) => row.item.name).join(", ");
+  const words: Record<DueLevel, string> = { green: "OK", amber: `Due soon: ${names}`, red: `Overdue: ${names}`, gray: "Reminders: set last done" };
+  return <span className={`inline-flex items-center rounded-full px-3 py-1 text-base font-black ${style[summary.level]}`}>{words[summary.level]}</span>;
 }
 
 // A linked vehicle that left the Bouncie account: kept as it is, for the office to retire.

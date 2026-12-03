@@ -114,33 +114,70 @@ export function isOilChangeItem(item: { name: string }): boolean {
   return item.name.trim().toLowerCase() === OIL_CHANGE.toLowerCase();
 }
 
-export type OilStatus = {
+/** A Log service type that is also a reminder name ("oil change" -> "Oil change"); null when it is not one. */
+export function serviceTypeFor(name: string): (typeof SERVICE_TYPES)[number] | null {
+  const key = name.trim().toLowerCase();
+  return SERVICE_TYPES.find((type) => type.toLowerCase() === key) ?? null;
+}
+
+export type ReminderStatus = {
   level: DueLevel;
-  /** "Next oil change at 52,000 mi — 400 mi left" (or "… 300 mi overdue"). */
+  /** "Next at 139,000 mi — 400 mi left · Due Mar 2027 — 3 weeks left" (the parts that are set). */
   text: string;
-  /** The mileage the next oil change is due at; null until an oil change (or its mileage) is logged. */
-  nextAt: number | null;
-  /** Miles left (below 0 = overdue); null when not known. */
+  /** Miles left (below 0 = overdue); null when not counted by miles or not known. */
   milesLeft: number | null;
-  intervalMiles: number;
+  /** Days left (below 0 = overdue); null when not counted by months or not known. */
+  daysLeft: number | null;
 };
 
+/** "3 days", "3 weeks", "4 months". */
+function spanText(days: number): string {
+  if (days < 14) return days === 1 ? "1 day" : `${days} days`;
+  if (days < 60) return `${Math.round(days / 7)} weeks`;
+  const monthsCount = Math.round(days / 30.4);
+  return monthsCount === 1 ? "1 month" : `${monthsCount} months`;
+}
+
+/** "Mar 2027". */
+function monthYear(date: string): string {
+  const [y, m] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", year: "numeric" });
+}
+
 /**
- * The oil change countdown, by mileage only: green OK, amber within 500 mi,
- * red overdue, gray when there is no last oil change or no mileage yet.
- * Shared by the Vehicles pages, the Pin Board paper and the Monday email.
+ * One reminder's countdown: every N miles and/or every N months from when it
+ * was last done, whichever comes first. green OK, amber within 500 mi or 30
+ * days, red overdue, gray when there is nothing to count from yet. Shared by
+ * the Vehicles pages, the Pin Board papers and the Monday email.
  */
-export function oilStatus(item: { intervalMiles: number | null; lastDoneMileage: number | null }, currentMileage: number | null): OilStatus {
-  const intervalMiles = item.intervalMiles && item.intervalMiles > 0 ? item.intervalMiles : DEFAULT_OIL_MILES;
-  if (item.lastDoneMileage === null) {
-    return { level: "gray", text: "Oil change: log the last one to start the countdown", nextAt: null, milesLeft: null, intervalMiles };
+export function reminderStatus(
+  item: { intervalMiles: number | null; intervalMonths: number | null; lastDoneMileage: number | null; lastDoneDate: string | null },
+  currentMileage: number | null,
+  today: string = todayInCompanyTz()
+): ReminderStatus {
+  const parts: string[] = [];
+  let milesLeft: number | null = null;
+  let daysLeft: number | null = null;
+  if (item.intervalMiles) {
+    if (item.lastDoneMileage === null) parts.push("Mileage: enter when it was last done");
+    else {
+      const nextAt = item.lastDoneMileage + item.intervalMiles;
+      if (currentMileage === null) parts.push(`Next at ${miles(nextAt)} — mileage not known yet`);
+      else {
+        milesLeft = nextAt - currentMileage;
+        parts.push(`Next at ${miles(nextAt)} — ${milesLeft < 0 ? `${miles(-milesLeft)} overdue` : `${miles(milesLeft)} left`}`);
+      }
+    }
   }
-  const nextAt = item.lastDoneMileage + intervalMiles;
-  if (currentMileage === null) {
-    return { level: "gray", text: `Next oil change at ${miles(nextAt)} — mileage not known yet`, nextAt, milesLeft: null, intervalMiles };
+  if (item.intervalMonths) {
+    if (!item.lastDoneDate) parts.push("Date: enter when it was last done");
+    else {
+      const dueOn = addMonths(item.lastDoneDate, item.intervalMonths);
+      daysLeft = dayNumber(dueOn) - dayNumber(today);
+      parts.push(`Due ${monthYear(dueOn)} — ${daysLeft < 0 ? `${spanText(-daysLeft)} overdue` : daysLeft === 0 ? "due today" : `${spanText(daysLeft)} left`}`);
+    }
   }
-  const milesLeft = nextAt - currentMileage;
-  const level: DueLevel = milesLeft < 0 ? "red" : milesLeft <= DUE_SOON_MILES ? "amber" : "green";
-  const tail = milesLeft < 0 ? `${miles(-milesLeft)} overdue` : `${miles(milesLeft)} left`;
-  return { level, text: `Next oil change at ${miles(nextAt)} — ${tail}`, nextAt, milesLeft, intervalMiles };
+  if (!item.intervalMiles && !item.intervalMonths) parts.push("No schedule set");
+  const level: DueLevel = milesLeft === null && daysLeft === null ? "gray" : levelFor(milesLeft, daysLeft);
+  return { level, text: parts.join(" · "), milesLeft, daysLeft };
 }

@@ -5,7 +5,7 @@
 // nothing when Bouncie is not connected or migration 101 is not on this database.
 import { NextRequest, NextResponse } from "next/server";
 import { bouncieReady, bouncieStatus, runCheck } from "@/lib/pg/bouncie";
-import { checkOilPins } from "@/lib/pg/vehicle-maintenance";
+import { checkReminderPins } from "@/lib/pg/vehicle-maintenance";
 
 // The check stops itself after 4 minutes.
 export const maxDuration = 300;
@@ -18,9 +18,9 @@ export async function GET(request: NextRequest) {
   try {
     if (!(await bouncieReady())) return NextResponse.json({ success: true, skipped: "Bouncie tables are not on this database." });
     if (!(await bouncieStatus()).connected) return NextResponse.json({ success: true, skipped: "Bouncie is not connected." });
-    // Its vehicle sync also fills Equipment -> Vehicles (mileage too): then the oil change papers.
+    // Its vehicle sync also fills Equipment -> Vehicles (mileage too): then the reminder papers.
     const result = await runCheck();
-    await checkOilPins().catch((error) => console.error("[cron bouncie-visits] oil pins:", error instanceof Error ? error.message : "failed"));
+    await checkReminderPins().catch((error) => console.error("[cron bouncie-visits] reminder pins:", error instanceof Error ? error.message : "failed"));
     if (result.busy) return NextResponse.json({ success: true, skipped: "A check is already running." });
     if (result.error) console.error("[cron bouncie-visits]", result.error);
     return NextResponse.json({ success: !result.error, result });

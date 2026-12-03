@@ -1,10 +1,10 @@
-// The Monday vehicle email's content: every active vehicle's OIL CHANGE when
-// it's due within 500 mi (amber) or overdue (red), by mileage only — the same
-// countdown as the Vehicles pages and the Pin Board paper (oilStatus). Other
-// services have no reminder. Empty = nothing to send. Postgres only; driver
-// names come from the caller.
+// The Monday vehicle email's content: every active vehicle's reminders (oil
+// change, tires, inspection... whatever is switched on) that are due soon
+// (within 500 mi or 30 days) or overdue — the same countdown as the Vehicles
+// pages and the Pin Board papers (reminderStatus). Empty = nothing to send.
+// Postgres only; driver names come from the caller.
 import { listServiceItems, listVehicles } from "@/lib/vehiclesDb";
-import { DUE_RANK, isOilChangeItem, oilStatus, type DueInfo } from "@/lib/vehicleDue";
+import { DUE_RANK, reminderStatus, type DueInfo } from "@/lib/vehicleDue";
 
 export type VehicleDigestGroup = { vehicleId: number; title: string; driverStaffId: string | null; due: DueInfo[] };
 
@@ -14,10 +14,10 @@ export async function buildVehicleDigest(): Promise<VehicleDigestGroup[]> {
   const groups: VehicleDigestGroup[] = [];
   for (const vehicle of vehicles) {
     const due = items
-      .filter((item) => item.vehicleId === vehicle.id && item.active && isOilChangeItem(item))
+      .filter((item) => item.vehicleId === vehicle.id && item.active)
       .map((item): DueInfo => {
-        const status = oilStatus(item, vehicle.currentMileage);
-        return { level: status.level, text: status.text };
+        const status = reminderStatus(item, vehicle.currentMileage);
+        return { level: status.level, text: `${item.name}: ${status.text}` };
       })
       .filter((d) => d.level === "red" || d.level === "amber")
       .sort((a, b) => DUE_RANK[b.level] - DUE_RANK[a.level]);

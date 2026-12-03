@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Vehicle, VehicleServiceItem, VehicleServiceLog } from "@/lib/vehiclesDb";
 import { AddButton } from "@/app/ui";
 import { BigButton, EquipmentPhoto, EquipmentShell, ErrorNote } from "../ui";
-import { DUE_STYLE, DueDot, NotOnBouncie, OilBadge, formatMiles, lastServiceText, oilDue, refreshBouncieMileage, useStaffList } from "./vehicleUi";
+import { DUE_STYLE, DueDot, NotOnBouncie, ReminderBadge, formatMiles, lastServiceText, refreshBouncieMileage, useStaffList, vehicleDue } from "./vehicleUi";
 
 export default function VehiclesPage() {
   const staff = useStaffList();
@@ -122,7 +122,9 @@ export default function VehiclesPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map((vehicle) => {
-            const oil = oilDue(vehicle, items);
+            // The worst of its ON reminders (oil change, tires...): badge, card color and line.
+            const due = vehicleDue(vehicle, items);
+            const oil = due?.worst ? { level: due.level, text: `${due.worst.item.name}: ${due.worst.status.text}` } : null;
             const last = lastLogs.find((l) => l.vehicleId === vehicle.id);
             const statusLine = [oil?.text, last ? `Last: ${lastServiceText(last)}` : null].filter(Boolean).join(" · ");
             return (
@@ -137,7 +139,7 @@ export default function VehiclesPage() {
                 <div className="space-y-2 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-2xl font-black text-gray-900">{vehicle.name}</p>
-                    {vehicle.active && oil ? <OilBadge level={oil.level} /> : null}
+                    {vehicle.active && due ? <ReminderBadge summary={due} /> : null}
                   </div>
                   <p className="text-lg text-gray-600">
                     {[

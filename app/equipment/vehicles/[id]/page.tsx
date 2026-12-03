@@ -1,23 +1,39 @@
 "use client";
 
 // One vehicle. Main screen: photo + plate + driver + mileage, the Bouncie
-// link (mileage from Bouncie, Refresh), then the oil change countdown ("Next
-// oil change at 52,000 mi — 400 mi left", by mileage only, every N miles
-// editable) and "Last service: Alignment · Sep 10 · 48,200 mi", ONE big
-// "Log service" button, then Update mileage / Edit / Retire, then the full
-// service history (newest first, filter by type) and mileage readings. Only
-// oil changes remind; every other service is just logged. Each job opens its
-// own screen with one Save. Retire and Restore ask first. Postgres via
+// link (mileage from Bouncie, Refresh), then Reminders: one row per service
+// (oil change, tires, inspection...) with its countdown ("Next at 139,000 mi —
+// 400 mi left · Due Mar 2027 — 3 weeks left"), on/off, Edit, and a big "Add
+// reminder" button; "Last service: Alignment · Sep 10 · 48,200 mi", ONE big
+// "Log service" button (logging a service resets its reminder), then Update
+// mileage / Edit / Retire, then the full service history (newest first,
+// filter by type) and mileage readings. Each job opens its own screen with
+// one Save. Retire, Restore and Delete reminder ask first. Postgres via
 // /api/vehicles/[id]; driver names from /api/staff. Office only.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import type { Vehicle, VehicleMileageReading, VehicleServiceItem, VehicleServiceLog } from "@/lib/vehiclesDb";
-import { DEFAULT_OIL_MILES, SERVICE_TYPES, formatShortDate, isOilChangeItem, todayInCompanyTz } from "@/lib/vehicleDue";
+import { DEFAULT_OIL_MILES, SERVICE_TYPES, formatShortDate, serviceTypeFor, todayInCompanyTz } from "@/lib/vehicleDue";
 import { formatCrewDateTime } from "@/lib/crewDateTime";
 import { BigButton, ConfirmDialog, EquipmentPhoto, EquipmentShell, ErrorNote, PhotoUploadButton, inputClass } from "../../ui";
-import { DUE_STYLE, DueDot, NotOnBouncie, OilBadge, VehicleForm, onBouncie, formatMiles, lastServiceText, oilDue, refreshBouncieMileage, useBouncieChoices, useStaffList, type BouncieInfo } from "../vehicleUi";
+import {
+  DUE_STYLE,
+  DueDot,
+  NotOnBouncie,
+  ReminderBadge,
+  VehicleForm,
+  formatMiles,
+  lastServiceText,
+  onBouncie,
+  refreshBouncieMileage,
+  reminderRows,
+  useBouncieChoices,
+  useStaffList,
+  vehicleDue,
+  type BouncieInfo,
+} from "../vehicleUi";
 
-type Mode = "view" | "edit" | "log" | "mileage" | "oil";
+type Mode = "view" | "edit" | "log" | "mileage" | "reminder";
 
 type Detail = { vehicle: Vehicle; items: VehicleServiceItem[]; logs: VehicleServiceLog[]; readings: VehicleMileageReading[] };
 
@@ -52,6 +68,8 @@ export default function VehiclePage() {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   const [historyFilter, setHistoryFilter] = useState("All");
+  // The reminder being edited (null = adding a new one).
+  const [reminder, setReminder] = useState<VehicleServiceItem | null>(null);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -105,7 +123,7 @@ export default function VehiclePage() {
   if (mode === "log") {
     return (
       <EquipmentShell back={back} title={`Log service · ${vehicle.name}`}>
-        <LogServiceForm vehicle={vehicle} onSaved={done} onCancel={() => setMode("view")} />
+        <LogServiceForm vehicle={vehicle} items={items} onSaved={done} onCancel={() => setMode("view")} />
       </EquipmentShell>
     );
   }
@@ -116,16 +134,45 @@ export default function VehiclePage() {
       </EquipmentShell>
     );
   }
-  const oilItem = items.find((item) => item.active && isOilChangeItem(item)) ?? null;
-  if (mode === "oil") {
+  // Reminders shown: one per Log service type (old reminders with other names stay off and hidden).
+  const reminders = reminderRows(vehicle, items).filter((row) => serviceTypeFor(row.item.name) !== null);
+  if (mode === "reminder") {
     return (
-      <EquipmentShell back={back} title={`Oil change · ${vehicle.name}`}>
-        <OilIntervalForm vehicle={vehicle} item={oilItem} onSaved={done} onCancel={() => setMode("view")} />
+      <EquipmentShell back={back} title={`${reminder ? `Reminder: ${reminder.name}` : "Add reminder"} · ${vehicle.name}`}>
+        <ReminderForm
+          vehicle={vehicle}
+          item={reminder}
+          taken={reminders.map((row) => serviceTypeFor(row.item.name) ?? "").filter((name) => name !== (reminder ? serviceTypeFor(reminder.name) : ""))}
+          onSaved={done}
+          onCancel={() => setMode("view")}
+        />
       </EquipmentShell>
     );
   }
 
-  const oil = oilDue(vehicle, items);
+  const due = vehicleDue(vehicle, items);
+  const openReminder = (item: VehicleServiceItem | null) => {
+    setReminder(item);
+    setMode("reminder");
+  };
+  async function flip(item: VehicleServiceItem) {
+    const message = await postAction(vehicle.id, {
+      action: "saveReminder",
+      itemId: item.id,
+      name: item.name,
+      intervalMiles: item.intervalMiles ?? "",
+      intervalMonths: item.intervalMonths ?? "",
+      lastDoneMileage: item.lastDoneMileage ?? "",
+      lastDoneDate: item.lastDoneDate ?? "",
+      active: !item.active,
+    });
+    if (message) {
+      // No schedule yet (an old reminder): open it to set one.
+      openReminder(item);
+      return;
+    }
+    await load();
+  }
   const lastLog = logs[0] ?? null;
   const typesInHistory = [
     ...SERVICE_TYPES.filter((t) => logs.some((l) => l.serviceType === t)),
@@ -168,31 +215,42 @@ export default function VehiclePage() {
 
       {bouncie.ready ? <BouncieBox vehicle={vehicle} bouncie={bouncie} onChanged={load} /> : null}
 
-      <section className="space-y-2 rounded-3xl bg-white p-5 shadow-sm">
-        {oil ? (
-          <>
-            <div className="flex flex-wrap items-center gap-3">
-              <OilBadge level={oil.level} />
-            </div>
-            <p className={`flex items-center gap-3 rounded-xl px-4 py-3 text-2xl font-black ${DUE_STYLE[oil.level].row}`}>
-              <DueDot level={oil.level} />
-              {oil.text}
-            </p>
-            <div className="flex flex-wrap items-center gap-3 px-1 text-lg text-gray-700">
-              <span>Oil change every {formatMiles(oil.intervalMiles)}</span>
+      <section className="space-y-3 rounded-3xl bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-2xl font-black text-gray-900">Reminders</h2>
+          {due ? <ReminderBadge summary={due} /> : null}
+        </div>
+        {reminders.length === 0 ? <p className="text-lg text-gray-600">No reminders yet.</p> : null}
+        <ul className="space-y-2">
+          {reminders.map(({ item, status }) => (
+            <li key={item.id} className={`space-y-2 rounded-2xl border-2 p-3 ${item.active ? DUE_STYLE[status.level].card : "border-gray-200 opacity-70"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-xl font-black text-gray-900">
+                  {item.active ? <DueDot level={status.level} /> : null}
+                  {item.name}
+                </p>
+                <p className="text-base text-gray-600">
+                  {[item.intervalMiles ? `every ${formatMiles(item.intervalMiles)}` : "", item.intervalMonths ? `every ${item.intervalMonths} month${item.intervalMonths === 1 ? "" : "s"}` : ""]
+                    .filter(Boolean)
+                    .join(" or ") || "no schedule"}
+                </p>
+              </div>
+              {item.active ? <p className={`rounded-xl px-3 py-2 text-lg font-semibold ${DUE_STYLE[status.level].row}`}>{status.text}</p> : <p className="text-base text-gray-600">Off</p>}
               {vehicle.active ? (
-                <button type="button" onClick={() => setMode("oil")} className="min-h-[48px] rounded-xl border-2 border-gray-300 px-4 font-bold text-blue-700">
-                  Change
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="ui-toggle">
+                    <input type="checkbox" role="switch" checked={item.active} onChange={() => void flip(item)} />
+                    <span>{item.active ? "On" : "Off"}</span>
+                  </label>
+                  <button type="button" onClick={() => openReminder(item)} className="min-h-[48px] rounded-xl border-2 border-gray-300 px-4 text-lg font-bold text-blue-700">
+                    Edit
+                  </button>
+                </div>
               ) : null}
-            </div>
-          </>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-lg text-gray-600">No oil change reminder yet.</p>
-            {vehicle.active ? <BigButton icon="🛢️" label="Set up oil change reminder" onClick={() => setMode("oil")} /> : null}
-          </div>
-        )}
+            </li>
+          ))}
+        </ul>
+        {vehicle.active ? <BigButton icon="➕" label="Add reminder" onClick={() => openReminder(null)} className="w-full" /> : null}
         <p className="px-1 text-lg text-gray-700">
           <span className="font-bold">Last service:</span> {lastLog ? lastServiceText(lastLog) : "none logged yet"}
         </p>
@@ -327,7 +385,7 @@ const TYPE_ICON: Record<string, string> = {
 // Big quick-pick for the type, then date (today), mileage (from Bouncie when
 // linked: read fresh as the form opens), cost, shop, notes, receipt photo.
 // Only "Oil change" restarts a reminder; every other type is just logged.
-function LogServiceForm({ vehicle, onSaved, onCancel }: { vehicle: Vehicle; onSaved: () => void; onCancel: () => void }) {
+function LogServiceForm({ vehicle, items, onSaved, onCancel }: { vehicle: Vehicle; items: VehicleServiceItem[]; onSaved: () => void; onCancel: () => void }) {
   const [serviceType, setServiceType] = useState("");
   const [doneOn, setDoneOn] = useState(todayInCompanyTz());
   const [mileage, setMileage] = useState(vehicle.currentMileage !== null ? String(vehicle.currentMileage) : "");
@@ -391,7 +449,9 @@ function LogServiceForm({ vehicle, onSaved, onCancel }: { vehicle: Vehicle; onSa
           </button>
         ))}
       </div>
-      {serviceType === "Oil change" ? <p className="text-base font-semibold text-green-700">Saving this restarts the oil change countdown and takes its Pin Board paper down.</p> : null}
+      {serviceType && items.some((item) => serviceTypeFor(item.name) === serviceType) ? (
+        <p className="text-base font-semibold text-green-700">Saving this restarts the {serviceType.toLowerCase()} reminder and takes its Pin Board paper down.</p>
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
@@ -554,48 +614,139 @@ function MileageForm({ vehicle, onSaved, onCancel }: { vehicle: Vehicle; onSaved
   );
 }
 
-// ─── Oil change reminder ─────────────────────────────────────────────────
+// ─── Reminder (add / edit) ───────────────────────────────────────────────
 
-// The only reminder: oil change every N miles (5,000 by default). "Last oil
-// change at" is where the countdown starts (logging an oil change sets it).
-function OilIntervalForm({ vehicle, item, onSaved, onCancel }: { vehicle: Vehicle; item: VehicleServiceItem | null; onSaved: () => void; onCancel: () => void }) {
-  const [intervalMiles, setIntervalMiles] = useState(String(item?.intervalMiles ?? DEFAULT_OIL_MILES));
+// One reminder: which service, every N miles and/or every N months (whichever
+// comes first), when it was last done (where the countdown starts; logging
+// that service sets it after this), on/off. Adding one can also add it to
+// every vehicle. Edit has Delete (asks first).
+function ReminderForm({
+  vehicle,
+  item,
+  taken,
+  onSaved,
+  onCancel,
+}: {
+  vehicle: Vehicle;
+  item: VehicleServiceItem | null;
+  /** Services this vehicle already has a reminder for (not offered when adding). */
+  taken: string[];
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const free = SERVICE_TYPES.filter((type) => !taken.includes(type));
+  const [name, setName] = useState<string>(item ? (serviceTypeFor(item.name) ?? item.name) : (free[0] ?? ""));
+  const [intervalMiles, setIntervalMiles] = useState(item?.intervalMiles ? String(item.intervalMiles) : !item && free[0] === "Oil change" ? String(DEFAULT_OIL_MILES) : "");
+  const [intervalMonths, setIntervalMonths] = useState(item?.intervalMonths ? String(item.intervalMonths) : "");
   const [lastDoneMileage, setLastDoneMileage] = useState(item?.lastDoneMileage !== null && item?.lastDoneMileage !== undefined ? String(item.lastDoneMileage) : "");
+  const [lastDoneDate, setLastDoneDate] = useState(item?.lastDoneDate ?? "");
+  const [active, setActive] = useState(item ? item.active : true);
+  const [applyAll, setApplyAll] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   async function save() {
     setSaving(true);
     setError("");
-    const message = await postAction(vehicle.id, { action: "oilInterval", intervalMiles, lastDoneMileage });
+    const message = await postAction(vehicle.id, {
+      action: "saveReminder",
+      itemId: item?.id ?? null,
+      name,
+      intervalMiles,
+      intervalMonths,
+      lastDoneMileage,
+      lastDoneDate,
+      active,
+      applyAll: !item && applyAll,
+    });
     setSaving(false);
     if (message) setError(message);
     else onSaved();
   }
 
+  async function remove() {
+    if (!item) return;
+    setDeleting(true);
+    const message = await postAction(vehicle.id, { action: "deleteReminder", itemId: item.id });
+    setDeleting(false);
+    if (message) {
+      setError(message);
+      setConfirmDelete(false);
+    } else onSaved();
+  }
+
+  if (!item && free.length === 0) {
+    return (
+      <div className="space-y-4 rounded-3xl bg-white p-5 shadow-sm">
+        <p className="text-lg text-gray-700">This vehicle already has a reminder for every service. Edit one instead.</p>
+        <BigButton label="Back" onClick={onCancel} className="w-full" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 rounded-3xl bg-white p-5 shadow-sm">
       <label className="block">
-        <span className="text-lg font-bold text-gray-800">Oil change every … miles</span>
-        <input type="number" inputMode="numeric" value={intervalMiles} onChange={(e) => setIntervalMiles(e.target.value)} className={inputClass} />
+        <span className="text-lg font-bold text-gray-800">Service</span>
+        <select value={name} disabled={Boolean(item)} onChange={(e) => setName(e.target.value)} className={inputClass}>
+          {(item ? [name] : free).map((type) => (
+            <option key={type} value={type}>
+              {type}
+            </option>
+          ))}
+        </select>
       </label>
-      <label className="block">
-        <span className="text-lg font-bold text-gray-800">Last oil change at (mileage)</span>
-        <input
-          type="number"
-          inputMode="numeric"
-          value={lastDoneMileage}
-          onChange={(e) => setLastDoneMileage(e.target.value)}
-          placeholder="From the sticker on the windshield"
-          className={inputClass}
-        />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block">
+          <span className="text-lg font-bold text-gray-800">Every … miles</span>
+          <input type="number" inputMode="numeric" value={intervalMiles} onChange={(e) => setIntervalMiles(e.target.value)} placeholder="e.g. 5000" className={inputClass} />
+        </label>
+        <label className="block">
+          <span className="text-lg font-bold text-gray-800">Every … months</span>
+          <input type="number" inputMode="numeric" value={intervalMonths} onChange={(e) => setIntervalMonths(e.target.value)} placeholder="e.g. 12" className={inputClass} />
+        </label>
+      </div>
+      <p className="text-base text-gray-600">Fill one or both. With both, whichever comes first. Yellow within 500 mi or 30 days, red when overdue.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block">
+          <span className="text-lg font-bold text-gray-800">Last done at (mileage)</span>
+          <input type="number" inputMode="numeric" value={lastDoneMileage} onChange={(e) => setLastDoneMileage(e.target.value)} placeholder="From the sticker or receipt" className={inputClass} />
+        </label>
+        <label className="block">
+          <span className="text-lg font-bold text-gray-800">Last done on (date)</span>
+          <input type="date" value={lastDoneDate} max={todayInCompanyTz()} onChange={(e) => setLastDoneDate(e.target.value)} className={inputClass} />
+        </label>
+      </div>
+      <p className="text-base text-gray-600">Only needed the first time: logging this service starts the countdown again by itself.</p>
+      <label className="ui-toggle ui-toggle-big">
+        <input type="checkbox" role="switch" checked={active} onChange={(e) => setActive(e.target.checked)} />
+        <span>Reminder {active ? "on" : "off"}</span>
       </label>
-      <p className="text-base text-gray-600">Yellow within 500 mi, red when overdue. Logging an oil change starts the countdown again.</p>
+      {!item ? (
+        <label className="ui-toggle">
+          <input type="checkbox" role="switch" checked={applyAll} onChange={(e) => setApplyAll(e.target.checked)} />
+          <span>Apply to all vehicles (same schedule; each keeps its own last done)</span>
+        </label>
+      ) : null}
       <ErrorNote message={error} />
       <div className="grid gap-3 sm:grid-cols-2">
         <BigButton label="Cancel" onClick={onCancel} disabled={saving} />
-        <BigButton icon="✔" label={saving ? "Saving…" : "Save"} tone="green" onClick={save} disabled={saving} />
+        <BigButton icon="✔" label={saving ? "Saving…" : "Save"} tone="green" onClick={save} disabled={saving || !name} />
       </div>
+      {item ? <BigButton icon="🗑️" label="Delete reminder" tone="red" onClick={() => setConfirmDelete(true)} disabled={saving} className="w-full" /> : null}
+      {confirmDelete && item ? (
+        <ConfirmDialog
+          title={`Delete the ${item.name.toLowerCase()} reminder?`}
+          body="Its service history stays. You can add it again later."
+          confirmLabel="Delete"
+          tone="red"
+          busy={deleting}
+          onConfirm={() => void remove()}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      ) : null}
     </div>
   );
 }

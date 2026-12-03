@@ -324,6 +324,37 @@ export async function saveServiceItem(vehicleId: number, itemId: number | null, 
   `;
 }
 
+// Reminders (Equipment -> Vehicles -> Reminders): one service item per
+// service type. Delete takes the row away; logs that pointed at it keep their
+// history (service_item_id ON DELETE SET NULL).
+export async function deleteServiceItem(vehicleId: number, itemId: number): Promise<boolean> {
+  const sql = getSql();
+  const rows = await sql`DELETE FROM vehicle_service_items WHERE id = ${itemId} AND vehicle_id = ${vehicleId} RETURNING id`;
+  return rows.length > 0;
+}
+
+// "Apply to all vehicles": every in-use vehicle gets this reminder. One that
+// already has a reminder of this type gets the new schedule and on/off; when
+// it was last done stays as it is. Returns the vehicle ids it touched.
+export async function applyReminderToAll(input: { name: string; intervalMiles: number | null; intervalMonths: number | null; active: boolean }): Promise<number[]> {
+  const sql = getSql();
+  const updated = await sql`
+    UPDATE vehicle_service_items i SET interval_miles = ${input.intervalMiles}, interval_months = ${input.intervalMonths}, due_date = NULL, active = ${input.active}
+    FROM vehicles v
+    WHERE v.id = i.vehicle_id AND v.active AND lower(btrim(i.name)) = lower(btrim(${input.name}::text))
+    RETURNING i.vehicle_id
+  `;
+  const inserted = await sql`
+    INSERT INTO vehicle_service_items (vehicle_id, name, interval_miles, interval_months, active, sort_order)
+    SELECT v.id, ${input.name}::text, ${input.intervalMiles}::int, ${input.intervalMonths}::int, ${input.active},
+           (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM vehicle_service_items x WHERE x.vehicle_id = v.id)
+    FROM vehicles v
+    WHERE v.active AND NOT EXISTS (SELECT 1 FROM vehicle_service_items i WHERE i.vehicle_id = v.id AND lower(btrim(i.name)) = lower(btrim(${input.name}::text)))
+    RETURNING vehicle_id
+  `;
+  return [...updated, ...inserted].map((row) => Number(row.vehicle_id));
+}
+
 // ─── Service log ─────────────────────────────────────────────────────────
 
 export async function listServiceLogs(vehicleId: number, limit = 100): Promise<VehicleServiceLog[]> {

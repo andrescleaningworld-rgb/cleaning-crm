@@ -24,10 +24,10 @@ import {
   saveDriver,
   syncVehicles,
 } from "@/lib/pg/bouncie";
-import { checkOilPins } from "@/lib/pg/vehicle-maintenance";
+import { checkReminderPins } from "@/lib/pg/vehicle-maintenance";
 
-/** After a Bouncie sync moved mileages: the oil change papers (lib/pg/vehicle-maintenance.ts). Never stops the answer. */
-const oilPinsAfterSync = () => checkOilPins().catch((error) => console.error("[bouncie] oil pins:", error instanceof Error ? error.message : "failed"));
+/** After a Bouncie sync moved mileages: the reminder papers (lib/pg/vehicle-maintenance.ts). Never stops the answer. */
+const oilPinsAfterSync = () => checkReminderPins().catch((error) => console.error("[bouncie] reminder pins:", error instanceof Error ? error.message : "failed"));
 
 export const maxDuration = 300;
 
