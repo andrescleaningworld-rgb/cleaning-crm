@@ -717,7 +717,7 @@ export default function MapPage() {
     setPinLimit(INITIAL_PIN_LIMIT);
   }
 
-  function useMyLocationOnLoad() {
+  function findMyLocation() {
     if (typeof window === "undefined") return;
 
     if (!navigator.geolocation) {
@@ -756,8 +756,8 @@ export default function MapPage() {
     );
   }
 
-  function useMyLocationButton() {
-    useMyLocationOnLoad();
+  function handleUseMyLocation() {
+    findMyLocation();
   }
 
   function loadMorePins() {
@@ -772,7 +772,7 @@ export default function MapPage() {
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!currentCoords && typeof window !== "undefined") {
-        useMyLocationOnLoad();
+        findMyLocation();
       }
     }, 800);
     return () => clearTimeout(timer);
@@ -789,7 +789,7 @@ export default function MapPage() {
       title="Account Map"
       subtitle="Blue pins are accounts. Orange pin is selected. Green pin is your location. Dark tags with a name are company vehicles."
       backHref="/accounts"
-      action={<BigButton onClick={useMyLocationButton}>Use my location (load all pins near me)</BigButton>}
+      action={<BigButton onClick={handleUseMyLocation}>Use my location (load all pins near me)</BigButton>}
     >
       {errorMessage ? <ErrorBox title="The map did not load." text={errorMessage} /> : null}
 
