@@ -59,6 +59,8 @@ const ADMIN_GROUPS: NavGroup[] = [
       { href: "/reports", label: "Reports", icon: "reports" },
       { href: "/documents", label: "Documents", icon: "documents" },
       { href: "/equipment", label: "Equipment", icon: "equipment" },
+      // Company vehicles: connect Bouncie, who drives what, Track visits (staff menu only).
+      { href: "/settings/bouncie", label: "Bouncie", icon: "car" },
       { href: "/map", label: "Map", icon: "map" },
       { href: "/portal-requests", label: "Portal Requests", icon: "portal" },
       { href: "/notifications", label: "Notifications", icon: "bell" },
@@ -268,7 +270,10 @@ export default function CWHeader() {
   const shell = useShell();
   const pageName = shell.title || fallbackPageName(pathname);
   const badgeTotal = newNotificationCount + portalCount;
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
+  const matches = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
+  // The most specific item wins: on /settings/bouncie, Bouncie is lit, not Settings too.
+  const allItems = [...navGroups.flatMap((group) => group.items), ...(role === "admin" ? ADMIN_FOOT : [])];
+  const isActive = (href: string) => matches(href) && !allItems.some((item) => item.href.length > href.length && matches(item.href));
   const badgeFor = (href: string) => (href === "/notifications" ? newNotificationCount : href === "/portal-requests" ? portalCount : 0);
   // Subs whose score dropped below 6: a red warning on the Accounts center item. Tapping it shows who and why.
   const scoreAlerts = useSubScoreAlerts(mounted && role === "admin");
@@ -522,6 +527,8 @@ const SIDE_ICONS = {
   reports: "M6 3h9l4 4v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1zm3 8h6m-6 4h6",
   documents: "M4 6a1 1 0 011-1h5l2 2h7a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1V6z",
   equipment: "M14 6a4 4 0 00-5 5L4 16v4h4l5-5a4 4 0 005-5l-3 3-2-2 3-3a4 4 0 00-2-2z",
+  // A car seen from the front: body, roof, wheels.
+  car: "M5 17h14v-5l-2-5H7l-2 5v5zm0 0v2h2v-2m10 0v2h2v-2M5 12h14M8 14.500h.010M16 14.500h.010",
   map: "M12 21s-6.5-5.7-6.5-11a6.5 6.5 0 0113 0c0 5.3-6.5 11-6.5 11zm0-8.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5z",
   portal: "M4 13l2.500-8h11L20 13v6H4v-6zm0 0h5a3 3 0 006 0h5",
   bell: "M6 16V11a6 6 0 0112 0v5l2 2H4l2-2zm4 5h4",
