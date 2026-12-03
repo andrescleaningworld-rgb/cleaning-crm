@@ -12,6 +12,8 @@ import { managerMatches } from "@/lib/managerNames";
 import { useManagerNames } from "../components/manager-options";
 import { easternTodayIso, LastVisitedField, matchesLastVisited, useLastVisits, type LastVisitedFilter } from "../components/last-visited";
 import { BigButton, Card, EmptyState, ErrorBox, Screen, SearchBar, SelectField, Sheet, StatusPill } from "@/app/ui";
+// Company vehicles (Bouncie, Track visits on): live car tags, staff only.
+import { VehicleMarkers, clockText, useLiveVehicles } from "./vehicle-layer";
 
 const MapContainer = dynamic(
   () => import("react-leaflet").then((module) => module.MapContainer),
@@ -337,6 +339,9 @@ export default function MapPage() {
   const [pinLimit, setPinLimit] = useState(INITIAL_PIN_LIMIT);
   // Layout only: the manager and sub filters open in a sheet.
   const [showFilters, setShowFilters] = useState(false);
+  // Company vehicles on the map (Filter -> Vehicles). On by default; refreshed every 60 s.
+  const [showVehicles, setShowVehicles] = useState(true);
+  const live = useLiveVehicles(showVehicles);
 
   const [currentLocation, setCurrentLocation] = useState("");
   const [currentCoords, setCurrentCoords] = useState<CurrentCoords | null>(null);
@@ -707,6 +712,7 @@ export default function MapPage() {
     setManagerFilter("All Managers");
     setSubFilter("All Subs");
     setLastVisitedFilter("any");
+    setShowVehicles(true);
     setSelectedAccountId("");
     setPinLimit(INITIAL_PIN_LIMIT);
   }
@@ -774,14 +780,14 @@ export default function MapPage() {
 
 
   const filtersOn =
-    (managerFilter !== "All Managers" ? 1 : 0) + (subFilter !== "All Subs" ? 1 : 0) + (lastVisitedFilter !== "any" ? 1 : 0);
+    (managerFilter !== "All Managers" ? 1 : 0) + (subFilter !== "All Subs" ? 1 : 0) + (lastVisitedFilter !== "any" ? 1 : 0) + (showVehicles ? 0 : 1);
   const mapBoxStyle = { height: "68vh", minHeight: 460, width: "100%", borderRadius: 16, overflow: "hidden", border: "2px solid var(--ui-line)" } as const;
   const mapsSearchUrl = (address: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 
   return (
     <Screen
       title="Account Map"
-      subtitle="Blue pins are accounts. Orange pin is selected. Green pin is your location."
+      subtitle="Blue pins are accounts. Orange pin is selected. Green pin is your location. Dark tags with a name are company vehicles."
       backHref="/accounts"
       action={<BigButton onClick={useMyLocationButton}>Use my location (load all pins near me)</BigButton>}
     >
@@ -823,6 +829,15 @@ export default function MapPage() {
             ? "Loading accounts…"
             : `Showing ${filteredAccounts.length} of ${accountsWithDistance.length} accounts · ${accountsWithPins.length} with pins · ${visibleAccountsWithPins.length} pins on the map`}
         </p>
+        {showVehicles && live.loaded ? (
+          <p className={live.error ? "ui-field-error" : "ui-muted"}>
+            {live.error
+              ? live.error
+              : !live.connected
+                ? "Vehicles: Bouncie is not connected (Settings → Bouncie)."
+                : `${live.vehicles.length} vehicle${live.vehicles.length === 1 ? "" : "s"} on the map${live.checkedAt ? ` · updated ${clockText(live.checkedAt)}` : ""} (every minute). Only people with Track visits on show.`}
+          </p>
+        ) : null}
         {!isLoading && geocodingProgress !== null ? (
           <p className="ui-muted">
             Finding addresses to add pins: {geocodingProgress.done} / {geocodingProgress.total} done. Pins appear as each address is found. This
@@ -901,6 +916,8 @@ export default function MapPage() {
                       </Popup>
                     </Marker>
                   ) : null}
+
+                  {showVehicles ? <VehicleMarkers vehicles={live.vehicles} /> : null}
 
                   {visibleAccountsWithPins.map((account) => {
                     const isSelected = selectedAccount?.id === account.id;
@@ -1061,6 +1078,10 @@ export default function MapPage() {
           ))}
         </SelectField>
         <LastVisitedField value={lastVisitedFilter} onChange={setLastVisitedFilter} loaded={lastVisits !== null} failed={lastVisitsFailed} />
+        <label className="ui-toggle">
+          <input type="checkbox" role="switch" checked={showVehicles} onChange={(event) => setShowVehicles(event.target.checked)} />
+          <span>Vehicles (people with Track visits on)</span>
+        </label>
         {filtersOn ? (
           <BigButton kind="quiet" onClick={clearFilters}>
             Clear filters

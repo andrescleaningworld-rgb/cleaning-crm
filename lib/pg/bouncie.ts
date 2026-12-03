@@ -756,3 +756,112 @@ export async function visitTimesById(visitId?: string): Promise<Map<string, Visi
   }
   return out;
 }
+
+/* ---------- live positions for the Map page (staff only) ---------- */
+
+export type LiveVehicle = {
+  imei: string;
+  driver: string;
+  driverFirst: string;
+  vehicle: string;
+  lat: number;
+  lon: number;
+  heading: number | null;
+  address: string;
+  driving: boolean;
+  /** When the last trip ended (stored trip times, migration 101); "" = not known. Only while parked. */
+  parkedSince: string;
+  /** When Bouncie last heard from the vehicle. */
+  updatedAt: string;
+  /** The nearest account within the visit radius, if any. */
+  nearAccount: { id: string; name: string; feet: number } | null;
+};
+
+export type LiveResult = { connected: boolean; vehicles: LiveVehicle[]; checkedAt: string; error: string };
+
+// Live positions are kept in this server's memory only, for LIVE_CACHE_MS, so
+// many open Map pages make one Bouncie call. They are never written to the
+// database and no trail is built: only where each vehicle is right now.
+const LIVE_CACHE_MS = 45_000;
+let liveCache: { at: number; result: LiveResult } | null = null;
+let liveInFlight: Promise<LiveResult> | null = null;
+
+/**
+ * Where each TRACKED vehicle is now (Track visits on and a person assigned in
+ * Settings -> Bouncie). Untracked vehicles are never looked at or returned.
+ */
+export async function liveTrackedVehicles(): Promise<LiveResult> {
+  if (liveCache && Date.now() - liveCache.at < LIVE_CACHE_MS) return liveCache.result;
+  liveInFlight ??= readLive()
+    .then((result) => {
+      liveCache = { at: Date.now(), result };
+      return result;
+    })
+    .finally(() => {
+      liveInFlight = null;
+    });
+  return liveInFlight;
+}
+
+async function readLive(): Promise<LiveResult> {
+  const checkedAt = new Date().toISOString();
+  if (!(await bouncieReady())) return { connected: false, vehicles: [], checkedAt, error: "" };
+  const tracked = (await getSql()`
+    SELECT v.imei, btrim(v.nickname) AS nickname, btrim(v.make_model) AS make_model, btrim(s.name) AS driver
+    FROM bouncie_vehicles v JOIN staff s ON s.id = v.staff_id
+    WHERE v.track_visits AND v.in_bouncie AND v.staff_id IS NOT NULL
+  `) as { imei: string; nickname: string; make_model: string; driver: string }[];
+  const token = await accessToken();
+  if (!token) return { connected: false, vehicles: [], checkedAt, error: "" };
+  if (tracked.length === 0) return { connected: true, vehicles: [], checkedAt, error: "" };
+
+  let all: BouncieVehicle[];
+  try {
+    // Read only: no saveVehicleList here (that would run the Equipment sync every minute).
+    all = await fetchAllVehicles(token);
+  } catch (error) {
+    return { connected: true, vehicles: [], checkedAt, error: errorText(error) };
+  }
+  const byImei = new Map(all.map((vehicle) => [text(vehicle.imei), vehicle]));
+  const settings = await getSettings();
+  const vehicles: LiveVehicle[] = [];
+  for (const row of tracked) {
+    const live = byImei.get(row.imei);
+    const lat = Number(live?.stats?.location?.lat);
+    const lon = Number(live?.stats?.location?.lon);
+    if (!live || !Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
+    const driving = live.stats?.isRunning === true;
+    const heading = Number(live.stats?.location?.heading);
+    let parkedSince = "";
+    if (!driving) {
+      // The last trip end, only if no trip started after it (stored trip times, never positions).
+      const last = (await getSql()`
+        SELECT max(ended_at) AS ended, max(started_at) AS started FROM bouncie_trips WHERE imei = ${row.imei}
+      `) as { ended: string | Date | null; started: string | Date | null }[];
+      const ended = last[0]?.ended ? new Date(last[0].ended) : null;
+      const started = last[0]?.started ? new Date(last[0].started) : null;
+      if (ended && (!started || ended >= started)) parkedSince = ended.toISOString();
+    }
+    const near = await nearestAccount({ lat, lon }, settings.radiusFt);
+    let nearAccount: LiveVehicle["nearAccount"] = null;
+    if (near) {
+      const names = (await getSql()`SELECT btrim(account_name) AS name FROM accounts WHERE id = ${near.id}`) as { name: string }[];
+      nearAccount = { id: near.id, name: names[0]?.name || "Account", feet: Math.round(near.feet) };
+    }
+    vehicles.push({
+      imei: row.imei,
+      driver: row.driver,
+      driverFirst: row.driver.split(/\s+/)[0] || row.driver,
+      vehicle: row.nickname || row.make_model || "Vehicle",
+      lat,
+      lon,
+      heading: Number.isFinite(heading) ? heading : null,
+      address: text(live.stats?.location?.address),
+      driving,
+      parkedSince,
+      updatedAt: when(live.stats?.lastUpdated)?.toISOString() ?? "",
+      nearAccount,
+    });
+  }
+  return { connected: true, vehicles, checkedAt, error: "" };
+}
