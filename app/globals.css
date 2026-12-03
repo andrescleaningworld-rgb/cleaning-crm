@@ -1599,6 +1599,26 @@ button.ui-card:hover {
   cursor: default;
 }
 
+/* A bigger switch (Settings -> Bouncie: Track visits). */
+.ui-toggle-big {
+  min-height: 64px;
+  font-size: 1.1rem;
+}
+
+.ui-toggle-big input {
+  width: 72px;
+  height: 40px;
+}
+
+.ui-toggle-big input::after {
+  width: 34px;
+  height: 34px;
+}
+
+.ui-toggle-big input:checked::after {
+  transform: translateX(32px);
+}
+
 /* A link inside text, still a full-size tap target. */
 .ui-link {
   display: inline-flex;

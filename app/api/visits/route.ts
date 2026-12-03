@@ -3,6 +3,7 @@ import { fetchAppsScript, AppsScriptFetchError } from "@/lib/appsScriptFetch";
 import { addVisit, getVisitsAppsScriptShape, visitsOnPostgres } from "@/lib/data/visits";
 import { getAdminIdentity } from "@/lib/adminSession";
 import { lastVisitByAccount, visitFilterLists } from "@/lib/pg/visits";
+import { visitTimesById } from "@/lib/pg/bouncie";
 
 const SCRIPT_URL = process.env.GOOGLE_SCRIPT_URL;
 
@@ -72,7 +73,22 @@ export async function GET(request: NextRequest) {
     // DATA_SOURCE_VISITS=postgres: the same list, in the same shape, without
     // Apps Script.
     if (visitsOnPostgres()) {
-      return NextResponse.json({ success: true, visits: await getVisitsAppsScriptShape() }, { headers: LIST_HEADERS });
+      // Staff only (proxy.ts admin gate): Bouncie arrival / departure / time on
+      // site and where the visit came from (Auto = Bouncie, Manual = typed in).
+      const [visits, times] = await Promise.all([getVisitsAppsScriptShape(), visitTimesById()]);
+      const withTimes = visits.map((visit) => {
+        const t = times.get(visit.id);
+        return {
+          ...visit,
+          employee: visit.completedBy,
+          source: t?.source === "bouncie" ? "Auto" : "Manual",
+          arrivedAt: t?.arrivedAt ?? "",
+          departedAt: t?.departedAt ?? "",
+          minutesOnSite: t?.minutesOnSite ?? null,
+          vehicle: t?.vehicle ?? "",
+        };
+      });
+      return NextResponse.json({ success: true, visits: withTimes }, { headers: LIST_HEADERS });
     }
 
     if (!SCRIPT_URL) {

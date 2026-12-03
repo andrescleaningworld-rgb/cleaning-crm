@@ -1,0 +1,701 @@
+// Bouncie in the database (migration 101). Server only. Staff only: nothing
+// here is ever sent to a sub or a customer.
+//
+//   bouncie_connection   the one Bouncie login, tokens encrypted (lib/bouncie.ts)
+//   bouncie_settings     radius (feet) and minimum stop (minutes)
+//   bouncie_vehicles     who drives each vehicle, and Track visits on/off
+//   bouncie_trips        one row per trip: the same trip is never handled twice
+//   bouncie_stops        a stop at an account: arrival, departure, its visit
+//
+// How a visit is made:
+//   1. A tracked vehicle's trip ends (webhook tripEnd, or the 15-minute check
+//      reading Bouncie's trip list). Where it ended is the last point of the
+//      trip's GPS (Bouncie's tripEnd has no location). Only that point is kept.
+//   2. The nearest account within the radius gets a stop ("waiting").
+//   3. The stop becomes a visit once it has lasted the minimum: when the next
+//      trip starts (that start is the departure), or when the check sees the
+//      vehicle still parked there after the minimum. Shorter stops ("short")
+//      never make a visit.
+//   4. The visit: one already there for that account, that person and that
+//      day (Eastern) is joined; otherwise a new one is made (visit type
+//      "Auto (Bouncie)", visits.source = 'bouncie'). Arrival, departure and
+//      time on site come from its stops.
+
+import { getSql } from "@/lib/db";
+import { addVisit } from "@/lib/pg/visits";
+import {
+  BouncieApiError,
+  BouncieAuthError,
+  bouncieGet,
+  decryptSecret,
+  encryptSecret,
+  exchangeCode,
+  feetBetween,
+  refreshTokens,
+  revokeToken,
+  text,
+  tripEndPoint,
+  when,
+  type BouncieTokens,
+  type BouncieTrip,
+  type BouncieVehicle,
+  type Point,
+} from "@/lib/bouncie";
+
+export const AUTO_VISIT_TYPE = "Auto (Bouncie)";
+const TZ = "America/New_York";
+
+let readyCache = false;
+
+/** True once migration 101 is on this database. */
+export async function bouncieReady(): Promise<boolean> {
+  if (readyCache) return true;
+  try {
+    const rows = (await getSql()`
+      SELECT to_regclass('public.bouncie_stops') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'visits' AND column_name = 'source') AS ok
+    `) as { ok: boolean }[];
+    readyCache = rows[0]?.ok === true;
+  } catch {
+    readyCache = false;
+  }
+  return readyCache;
+}
+
+const iso = (value: string | Date | null | undefined) => (value ? new Date(value).toISOString() : "");
+const errorText = (error: unknown) => (error instanceof Error ? error.message : "failed");
+
+/* ---------- the connection ---------- */
+
+type ConnectionRow = {
+  access_token_enc: string;
+  refresh_token_enc: string;
+  auth_code_enc: string;
+  expires_at: string | Date;
+  bouncie_user_name: string;
+  connected_by: string;
+  connected_at: string | Date;
+  last_checked_at: string | Date | null;
+  last_check_error: string;
+  last_webhook_at: string | Date | null;
+};
+
+async function connectionRow(): Promise<ConnectionRow | null> {
+  const rows = (await getSql()`SELECT * FROM bouncie_connection WHERE id = 1`) as ConnectionRow[];
+  return rows[0] ?? null;
+}
+
+export type BouncieStatus = {
+  connected: boolean;
+  connectedAt: string;
+  connectedBy: string;
+  bouncieUser: string;
+  lastCheckedAt: string;
+  lastError: string;
+  lastWebhookAt: string;
+};
+
+const CHECK_RUNNING = "Checking now…";
+
+export async function bouncieStatus(): Promise<BouncieStatus> {
+  const row = await connectionRow();
+  const running = row?.last_check_error === CHECK_RUNNING;
+  return {
+    connected: Boolean(row),
+    connectedAt: iso(row?.connected_at),
+    connectedBy: row?.connected_by ?? "",
+    bouncieUser: row?.bouncie_user_name ?? "",
+    lastCheckedAt: iso(row?.last_checked_at),
+    lastError: running ? "" : (row?.last_check_error ?? ""),
+    lastWebhookAt: iso(row?.last_webhook_at),
+  };
+}
+
+/** After Connect Bouncie: the tokens and the code, all encrypted. */
+export async function saveConnection(code: string, tokens: BouncieTokens, by: string): Promise<void> {
+  let userName = "";
+  try {
+    const user = await bouncieGet<{ name?: unknown; email?: unknown }>(tokens.accessToken, "user");
+    userName = text(user.name) || text(user.email);
+  } catch {
+    // Only a label for the Settings page.
+  }
+  await getSql()`
+    INSERT INTO bouncie_connection (id, access_token_enc, refresh_token_enc, auth_code_enc, expires_at, bouncie_user_name, connected_by, connected_at, refreshed_at, refreshing_until, last_checked_at, last_check_error)
+    VALUES (1, ${encryptSecret(tokens.accessToken)}, ${encryptSecret(tokens.refreshToken)}, ${encryptSecret(code)}, ${tokens.expiresAt.toISOString()}, ${userName}, ${by}, now(), NULL, NULL, NULL, '')
+    ON CONFLICT (id) DO UPDATE SET
+      access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc, auth_code_enc = EXCLUDED.auth_code_enc,
+      expires_at = EXCLUDED.expires_at, bouncie_user_name = EXCLUDED.bouncie_user_name, connected_by = EXCLUDED.connected_by,
+      connected_at = now(), refreshed_at = NULL, refreshing_until = NULL, last_check_error = ''
+  `;
+}
+
+/** Disconnect: Bouncie is told to forget the login (best effort; its webhooks stop), then it is removed here. Vehicles and visits stay. */
+export async function disconnect(): Promise<void> {
+  const row = await connectionRow();
+  if (!row) return;
+  try {
+    const refresh = decryptSecret(row.refresh_token_enc);
+    if (refresh) await revokeToken(refresh, "refresh_token");
+    else await revokeToken(decryptSecret(row.access_token_enc), "access_token");
+  } catch (error) {
+    console.error("[bouncie disconnect] revoke:", errorText(error));
+  }
+  await getSql()`DELETE FROM bouncie_connection WHERE id = 1`;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A working access token, refreshed when it ends within 5 minutes. A refresh
+ * token works only once, so one refresh runs at a time (refreshing_until is
+ * the lock); the others wait for it and read the new token. When the refresh
+ * token has run out, the saved code gets new tokens (Bouncie's docs, step 3).
+ * null when not connected.
+ */
+async function accessToken(): Promise<string | null> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const row = await connectionRow();
+    if (!row) return null;
+    if (new Date(row.expires_at).getTime() - Date.now() > 5 * 60_000) return decryptSecret(row.access_token_enc);
+    const claimed = (await getSql()`
+      UPDATE bouncie_connection SET refreshing_until = now() + interval '30 seconds'
+      WHERE id = 1 AND (refreshing_until IS NULL OR refreshing_until < now())
+      RETURNING id
+    `) as unknown[];
+    if (claimed.length === 0) {
+      await sleep(1500);
+      continue;
+    }
+    try {
+      let tokens: BouncieTokens;
+      const refresh = decryptSecret(row.refresh_token_enc);
+      try {
+        if (!refresh) throw new BouncieAuthError("no refresh token");
+        tokens = await refreshTokens(refresh);
+      } catch (error) {
+        if (!(error instanceof BouncieAuthError)) throw error;
+        const code = decryptSecret(row.auth_code_enc);
+        if (!code) throw new Error("The Bouncie login ran out. Connect Bouncie again.");
+        tokens = await exchangeCode(code).catch(() => {
+          throw new Error("The Bouncie login ran out. Connect Bouncie again.");
+        });
+      }
+      await getSql()`
+        UPDATE bouncie_connection SET access_token_enc = ${encryptSecret(tokens.accessToken)},
+          refresh_token_enc = ${tokens.refreshToken ? encryptSecret(tokens.refreshToken) : row.refresh_token_enc},
+          expires_at = ${tokens.expiresAt.toISOString()}, refreshed_at = now(), refreshing_until = NULL
+        WHERE id = 1
+      `;
+      return tokens.accessToken;
+    } catch (error) {
+      await getSql()`UPDATE bouncie_connection SET refreshing_until = NULL WHERE id = 1`;
+      throw error;
+    }
+  }
+  throw new Error("The Bouncie login is being renewed. Try again in a minute.");
+}
+
+/* ---------- settings ---------- */
+
+export type BouncieSettings = { radiusFt: number; minStopMin: number };
+
+export async function getSettings(): Promise<BouncieSettings> {
+  const rows = (await getSql()`SELECT radius_ft, min_stop_min FROM bouncie_settings WHERE id = 1`) as { radius_ft: number; min_stop_min: number }[];
+  return { radiusFt: rows[0]?.radius_ft ?? 500, minStopMin: rows[0]?.min_stop_min ?? 5 };
+}
+
+export async function saveSettings(input: BouncieSettings, by: string): Promise<BouncieSettings> {
+  const radius = Math.round(input.radiusFt);
+  const minutes = Math.round(input.minStopMin);
+  if (!Number.isFinite(radius) || radius < 50 || radius > 5000) throw new Error("The radius must be 50 to 5,000 feet.");
+  if (!Number.isFinite(minutes) || minutes < 1 || minutes > 120) throw new Error("The minimum stop must be 1 to 120 minutes.");
+  await getSql()`
+    INSERT INTO bouncie_settings (id, radius_ft, min_stop_min, updated_by, updated_at) VALUES (1, ${radius}, ${minutes}, ${by}, now())
+    ON CONFLICT (id) DO UPDATE SET radius_ft = EXCLUDED.radius_ft, min_stop_min = EXCLUDED.min_stop_min, updated_by = EXCLUDED.updated_by, updated_at = now()
+  `;
+  return { radiusFt: radius, minStopMin: minutes };
+}
+
+/* ---------- vehicles ---------- */
+
+export type BouncieVehicleRow = {
+  imei: string;
+  vin: string;
+  nickname: string;
+  makeModel: string;
+  staffId: string;
+  staffName: string;
+  trackVisits: boolean;
+  inBouncie: boolean;
+};
+
+export async function listVehicles(): Promise<BouncieVehicleRow[]> {
+  const rows = (await getSql()`
+    SELECT v.imei, v.vin, v.nickname, v.make_model, v.staff_id, btrim(s.name) AS staff_name, v.track_visits, v.in_bouncie
+    FROM bouncie_vehicles v LEFT JOIN staff s ON s.id = v.staff_id
+    ORDER BY v.in_bouncie DESC, lower(v.nickname), v.imei
+  `) as { imei: string; vin: string; nickname: string; make_model: string; staff_id: string | null; staff_name: string | null; track_visits: boolean; in_bouncie: boolean }[];
+  return rows.map((r) => ({
+    imei: r.imei,
+    vin: r.vin,
+    nickname: r.nickname,
+    makeModel: r.make_model,
+    staffId: r.staff_id ?? "",
+    staffName: r.staff_name ?? "",
+    trackVisits: r.track_visits,
+    inBouncie: r.in_bouncie,
+  }));
+}
+
+export type BouncieDriver = { staffId: string; name: string; active: boolean; imei: string; trackVisits: boolean };
+
+/**
+ * Settings -> Bouncie, employee first: every active Staff member (and anyone
+ * inactive who still has a vehicle), with their vehicle and Track visits.
+ */
+export async function driverList(): Promise<BouncieDriver[]> {
+  const rows = (await getSql()`
+    SELECT s.id, btrim(s.name) AS name, s.active, v.imei, COALESCE(v.track_visits, FALSE) AS track_visits
+    FROM staff s LEFT JOIN bouncie_vehicles v ON v.staff_id = s.id
+    WHERE btrim(s.name) <> '' AND (s.active OR v.imei IS NOT NULL)
+    ORDER BY lower(btrim(s.name))
+  `) as { id: string; name: string; active: boolean; imei: string | null; track_visits: boolean }[];
+  return rows.map((r) => ({ staffId: String(r.id), name: r.name, active: r.active, imei: r.imei ?? "", trackVisits: r.track_visits }));
+}
+
+/**
+ * One employee's vehicle and Track visits. Picking a vehicle another person
+ * had takes it from them. "No vehicle" frees theirs and turns tracking off.
+ * Track visits needs a vehicle.
+ */
+export async function saveDriver(input: { staffId: string; imei: string; trackVisits: boolean }, by: string): Promise<void> {
+  const staffId = input.staffId.trim();
+  const imei = input.imei.trim();
+  if (!staffId) throw new Error("Pick a person.");
+  const person = (await getSql()`SELECT 1 FROM staff WHERE id = ${staffId}`) as unknown[];
+  if (person.length === 0) throw new Error("That person is not on the Staff list.");
+  if (input.trackVisits && !imei) throw new Error("Pick their vehicle before turning on Track visits.");
+  if (imei) {
+    const vehicle = (await getSql()`SELECT in_bouncie FROM bouncie_vehicles WHERE imei = ${imei}`) as { in_bouncie: boolean }[];
+    if (!vehicle[0]) throw new Error("That vehicle was not found. Tap Get vehicles from Bouncie.");
+    if (!vehicle[0].in_bouncie) throw new Error("That vehicle is no longer in Bouncie.");
+  }
+  const sql = getSql();
+  // Their other vehicle (if any) is freed first: one vehicle per person.
+  await sql.transaction([
+    sql`UPDATE bouncie_vehicles SET staff_id = NULL, track_visits = FALSE, updated_by = ${by}, updated_at = now() WHERE staff_id = ${staffId} AND imei <> ${imei}`,
+    sql`UPDATE bouncie_vehicles SET staff_id = ${staffId}, track_visits = ${input.trackVisits}, updated_by = ${by}, updated_at = now() WHERE imei = ${imei}`,
+  ]);
+}
+
+/** Reads Bouncie's vehicle list into bouncie_vehicles (names and VINs; who drives it and Track stay as set). */
+export async function syncVehicles(token?: string): Promise<number> {
+  const access = token ?? (await accessToken());
+  if (!access) throw new Error("Bouncie is not connected.");
+  const all: BouncieVehicle[] = [];
+  for (let skip = 0; skip < 1000; skip += 50) {
+    const page = await bouncieGet<BouncieVehicle[]>(access, "vehicles", { limit: "50", ...(skip > 0 ? { skip: String(skip) } : {}) });
+    if (!Array.isArray(page)) break;
+    all.push(...page);
+    if (page.length < 50) break;
+  }
+  const seen: string[] = [];
+  for (const vehicle of all) {
+    const imei = text(vehicle.imei);
+    if (!imei) continue;
+    seen.push(imei);
+    const makeModel = [text(vehicle.model?.year), text(vehicle.model?.make), text(vehicle.model?.name)].filter(Boolean).join(" ");
+    await getSql()`
+      INSERT INTO bouncie_vehicles (imei, vin, nickname, make_model, in_bouncie, synced_at)
+      VALUES (${imei}, ${text(vehicle.vin)}, ${text(vehicle.nickName)}, ${makeModel}, TRUE, now())
+      ON CONFLICT (imei) DO UPDATE SET vin = EXCLUDED.vin, nickname = EXCLUDED.nickname, make_model = EXCLUDED.make_model, in_bouncie = TRUE, synced_at = now()
+    `;
+  }
+  // Gone from Bouncie: off, and nobody's vehicle any more.
+  await getSql()`UPDATE bouncie_vehicles SET in_bouncie = FALSE, track_visits = FALSE, staff_id = NULL WHERE NOT (imei = ANY(${seen}::text[])) AND in_bouncie`;
+  return seen.length;
+}
+
+type TrackedVehicle = { imei: string; staff_id: string };
+
+async function trackedVehicle(imei: string): Promise<TrackedVehicle | null> {
+  const rows = (await getSql()`
+    SELECT imei, staff_id FROM bouncie_vehicles WHERE imei = ${imei} AND track_visits AND in_bouncie AND staff_id IS NOT NULL
+  `) as TrackedVehicle[];
+  return rows[0] ?? null;
+}
+
+/* ---------- trips -> stops -> visits ---------- */
+
+/** The nearest account within the radius (live accounts with a location). */
+async function nearestAccount(point: Point, radiusFt: number): Promise<{ id: string; feet: number } | null> {
+  // A box first (1 degree of latitude is about 364,000 ft), then the exact distance.
+  const dLat = radiusFt / 364_000;
+  const dLon = dLat / Math.max(0.2, Math.cos((point.lat * Math.PI) / 180));
+  const rows = (await getSql()`
+    SELECT id, latitude, longitude FROM accounts
+    WHERE id IS NOT NULL AND (to_jsonb(accounts)->>'deleted_at') IS NULL AND NOT COALESCE(is_test, FALSE)
+      AND latitude BETWEEN ${point.lat - dLat} AND ${point.lat + dLat}
+      AND longitude BETWEEN ${point.lon - dLon} AND ${point.lon + dLon}
+  `) as { id: string; latitude: number; longitude: number }[];
+  let best: { id: string; feet: number } | null = null;
+  for (const row of rows) {
+    const feet = feetBetween(point, { lat: Number(row.latitude), lon: Number(row.longitude) });
+    if (feet <= radiusFt && (!best || feet < best.feet)) best = { id: String(row.id), feet };
+  }
+  return best;
+}
+
+async function saveTrip(imei: string, transactionId: string, fields: { startedAt?: Date | null; endedAt?: Date | null }, seen: "webhook" | "check"): Promise<void> {
+  await getSql()`
+    INSERT INTO bouncie_trips (transaction_id, imei, started_at, ended_at, first_seen)
+    VALUES (${transactionId}, ${imei}, ${fields.startedAt?.toISOString() ?? null}, ${fields.endedAt?.toISOString() ?? null}, ${seen})
+    ON CONFLICT (transaction_id) DO UPDATE SET
+      started_at = COALESCE(bouncie_trips.started_at, EXCLUDED.started_at),
+      ended_at = COALESCE(bouncie_trips.ended_at, EXCLUDED.ended_at)
+  `;
+}
+
+/** A trip started: it is the departure from the vehicle's open stop before it. Once per trip. Untracked vehicles: nothing is kept. */
+async function handleTripStart(imei: string, transactionId: string, startedAt: Date, seen: "webhook" | "check", minStopMin: number): Promise<void> {
+  if (!(await trackedVehicle(imei))) return;
+  await saveTrip(imei, transactionId, { startedAt }, seen);
+  const claimed = (await getSql()`
+    UPDATE bouncie_trips SET start_done_at = now() WHERE transaction_id = ${transactionId} AND start_done_at IS NULL RETURNING transaction_id
+  `) as unknown[];
+  if (claimed.length === 0) return;
+  const stops = (await getSql()`
+    UPDATE bouncie_stops SET departed_at = ${startedAt.toISOString()}, depart_trip = ${transactionId}
+    WHERE id = (
+      SELECT id FROM bouncie_stops WHERE imei = ${imei} AND departed_at IS NULL AND arrived_at < ${startedAt.toISOString()} AND arrive_trip <> ${transactionId}
+      ORDER BY arrived_at DESC LIMIT 1
+    )
+    RETURNING id
+  `) as { id: number }[];
+  for (const stop of stops) await settleStop(Number(stop.id), minStopMin);
+}
+
+type TripEndInput = { imei: string; transactionId: string; endedAt: Date; startedAt?: Date | null; endPoint?: Point | null };
+
+/**
+ * A trip ended. Once per trip (end_done_at is the claim); when its location
+ * cannot be found yet, the claim is let go so the next check tries again
+ * (for a day). Untracked vehicles: nothing about the trip is kept.
+ */
+async function handleTripEnd(input: TripEndInput, seen: "webhook" | "check", settings: BouncieSettings, token: string | null): Promise<string> {
+  const vehicle = await trackedVehicle(input.imei);
+  // Not assigned to a tracked person: ignored completely, nothing about the trip is kept.
+  if (!vehicle) return "not tracked";
+  await saveTrip(input.imei, input.transactionId, { startedAt: input.startedAt, endedAt: input.endedAt }, seen);
+  const claimed = (await getSql()`
+    UPDATE bouncie_trips SET end_done_at = now() WHERE transaction_id = ${input.transactionId} AND end_done_at IS NULL RETURNING transaction_id
+  `) as unknown[];
+  if (claimed.length === 0) return "already done";
+
+  try {
+    let point = input.endPoint ?? null;
+    let startedAt = input.startedAt ?? null;
+    if ((!point || !startedAt) && token) {
+      const trips = await bouncieGet<BouncieTrip[]>(token, "trips", { imei: input.imei, "transaction-id": input.transactionId, "gps-format": "geojson" });
+      const trip = Array.isArray(trips) ? trips.find((t) => text(t.transactionId) === input.transactionId) : undefined;
+      if (trip) {
+        point ??= tripEndPoint(trip);
+        startedAt ??= when(trip.startTime);
+      }
+    }
+    // This trip's start is the departure from the stop before it (if its tripStart was missed).
+    if (startedAt) await handleTripStart(input.imei, input.transactionId, startedAt, seen, settings.minStopMin);
+
+    if (!point) {
+      const dayOld = Date.now() - input.endedAt.getTime() > 86_400_000;
+      await getSql()`
+        UPDATE bouncie_trips SET end_outcome = ${dayOld ? "no location" : ""}, end_done_at = ${dayOld ? new Date().toISOString() : null}
+        WHERE transaction_id = ${input.transactionId}
+      `;
+      return dayOld ? "no location" : "location not ready";
+    }
+
+    const account = await nearestAccount(point, settings.radiusFt);
+    await getSql()`
+      UPDATE bouncie_trips SET end_lat = ${point.lat}, end_lon = ${point.lon}, end_outcome = ${account ? "stop" : "no account"} WHERE transaction_id = ${input.transactionId}
+    `;
+    if (!account) return "no account";
+
+    const inserted = (await getSql()`
+      INSERT INTO bouncie_stops (arrive_trip, imei, staff_id, account_id, distance_ft, arrived_at)
+      VALUES (${input.transactionId}, ${input.imei}, ${vehicle.staff_id}, ${account.id}, ${Math.round(account.feet)}, ${input.endedAt.toISOString()})
+      ON CONFLICT (arrive_trip) DO NOTHING
+      RETURNING id
+    `) as { id: number }[];
+    if (inserted.length === 0) return "already done";
+    const stopId = Number(inserted[0].id);
+    // The next trip may have started before this end was handled: that start is the departure.
+    const next = (await getSql()`
+      SELECT transaction_id, started_at FROM bouncie_trips
+      WHERE imei = ${input.imei} AND transaction_id <> ${input.transactionId} AND started_at IS NOT NULL AND started_at >= ${input.endedAt.toISOString()}
+      ORDER BY started_at LIMIT 1
+    `) as { transaction_id: string; started_at: string | Date }[];
+    if (next[0]) {
+      await getSql()`
+        UPDATE bouncie_stops SET departed_at = ${iso(next[0].started_at)}, depart_trip = ${next[0].transaction_id} WHERE id = ${stopId} AND departed_at IS NULL
+      `;
+    }
+    await settleStop(stopId, settings.minStopMin);
+    return "stop";
+  } catch (error) {
+    // Let the claim go: the next check tries this trip again.
+    await getSql()`UPDATE bouncie_trips SET end_done_at = NULL, end_outcome = '' WHERE transaction_id = ${input.transactionId}`;
+    throw error;
+  }
+}
+
+type StopRow = {
+  id: number;
+  imei: string;
+  staff_id: string | null;
+  account_id: string;
+  arrived_at: string | Date;
+  departed_at: string | Date | null;
+  status: string;
+};
+
+/** A waiting stop: "short" if it left before the minimum; a visit once it has lasted the minimum. */
+async function settleStop(stopId: number, minStopMin: number): Promise<void> {
+  const rows = (await getSql()`SELECT id, imei, staff_id, account_id, arrived_at, departed_at, status FROM bouncie_stops WHERE id = ${stopId}`) as StopRow[];
+  const stop = rows[0];
+  if (!stop || stop.status !== "waiting") return;
+  // Tracking was turned off, or the vehicle went to someone else, since it parked: no visit.
+  const vehicle = await trackedVehicle(stop.imei);
+  if (!vehicle || vehicle.staff_id !== stop.staff_id) {
+    await getSql()`UPDATE bouncie_stops SET status = 'off' WHERE id = ${stopId} AND status = 'waiting'`;
+    return;
+  }
+  const arrived = new Date(stop.arrived_at).getTime();
+  const minMs = minStopMin * 60_000;
+  if (stop.departed_at) {
+    if (new Date(stop.departed_at).getTime() - arrived < minMs) {
+      await getSql()`UPDATE bouncie_stops SET status = 'short' WHERE id = ${stopId} AND status = 'waiting'`;
+      return;
+    }
+  } else if (Date.now() - arrived < minMs) {
+    return; // not long enough yet: the next check looks again
+  }
+  // Claim it, so two runs never make two visits for one stop.
+  const claimed = (await getSql()`UPDATE bouncie_stops SET status = 'visit' WHERE id = ${stopId} AND status = 'waiting' RETURNING id`) as unknown[];
+  if (claimed.length === 0) return;
+  try {
+    const made = await visitForStop(stop);
+    await getSql()`UPDATE bouncie_stops SET visit_id = ${made.visitId}, made_visit = ${made.made} WHERE id = ${stopId}`;
+  } catch (error) {
+    await getSql()`UPDATE bouncie_stops SET status = 'waiting' WHERE id = ${stopId} AND visit_id IS NULL`;
+    throw error;
+  }
+}
+
+/** SQL: a name with case, spaces and accents taken out (the same rule as lib/pg/visits.ts). */
+const nameKey = (expr: string) => `lower(translate(btrim(${expr}), 'áéíóúÁÉÍÓÚñÑüÜ', 'aeiouAEIOUnNuU'))`;
+
+/** The visit for this stop: one already there (same account, person and Eastern day) is joined, else a new one is made. */
+async function visitForStop(stop: StopRow): Promise<{ visitId: string; made: boolean }> {
+  const sql = getSql();
+  const facts = (await sql.query(
+    `SELECT a.id AS account_id, btrim(a.account_name) AS account_name, btrim(s.name) AS staff_name,
+            (($1::timestamptz) AT TIME ZONE '${TZ}')::date::text AS day
+     FROM accounts a LEFT JOIN staff s ON s.id = $3::text
+     WHERE a.id = $2::text`,
+    [iso(stop.arrived_at), stop.account_id, stop.staff_id]
+  )) as { account_id: string; account_name: string; staff_name: string | null; day: string }[];
+  const fact = facts[0];
+  if (!fact) throw new Error("The account for this stop is gone.");
+  const staffName = fact.staff_name ?? "";
+
+  const existing = (await sql.query(
+    `SELECT visit_id FROM visits
+     WHERE account_ref = $1::text AND visit_date = $2::date
+       AND (completed_by_staff_id = $3::text OR ($4::text <> '' AND ${nameKey("completed_by")} = ${nameKey("$4::text")}))
+     ORDER BY (source = 'bouncie') DESC, sheet_row
+     LIMIT 1`,
+    [fact.account_id, fact.day, stop.staff_id, staffName]
+  )) as { visit_id: string }[];
+  if (existing[0]) return { visitId: existing[0].visit_id, made: false };
+
+  const { id } = await addVisit({
+    accountId: fact.account_id,
+    accountName: fact.account_name,
+    visitDate: fact.day,
+    visitType: AUTO_VISIT_TYPE,
+    completedBy: staffName,
+    condition: "",
+    followUpNeeded: "",
+    followUpDate: "",
+    notes: "",
+  });
+  await sql.query(`UPDATE visits SET source = 'bouncie', completed_by_staff_id = COALESCE($2::text, completed_by_staff_id) WHERE visit_id = $1::text`, [id, stop.staff_id]);
+  return { visitId: id, made: true };
+}
+
+/* ---------- the webhook ---------- */
+
+export type WebhookEvent = {
+  eventType?: unknown;
+  imei?: unknown;
+  transactionId?: unknown;
+  start?: { timestamp?: unknown } | null;
+  end?: { timestamp?: unknown } | null;
+};
+
+/** One Bouncie webhook event. Only tripStart and tripEnd are used; everything else is ignored. */
+export async function handleWebhook(event: WebhookEvent): Promise<string> {
+  const type = text(event.eventType);
+  if (type !== "tripStart" && type !== "tripEnd") return "ignored";
+  const imei = text(event.imei);
+  const transactionId = text(event.transactionId);
+  if (!imei || !transactionId) return "ignored";
+  if (!(await bouncieReady())) return "not ready";
+  await getSql()`UPDATE bouncie_connection SET last_webhook_at = now() WHERE id = 1`;
+  const settings = await getSettings();
+
+  if (type === "tripStart") {
+    const startedAt = when(event.start?.timestamp);
+    if (!startedAt) return "ignored";
+    // Untracked vehicles: nothing is kept.
+    if (!(await trackedVehicle(imei))) return "not tracked";
+    await handleTripStart(imei, transactionId, startedAt, "webhook", settings.minStopMin);
+    return "start";
+  }
+
+  const endedAt = when(event.end?.timestamp);
+  if (!endedAt) return "ignored";
+  const token = (await trackedVehicle(imei)) ? await accessToken() : null;
+  return handleTripEnd({ imei, transactionId, endedAt }, "webhook", settings, token);
+}
+
+/* ---------- the check (cron, every 15 minutes) ---------- */
+
+export type CheckResult = { busy?: boolean; vehicles: number; trips: number; stops: number; visits: number; error: string };
+
+/**
+ * The polling fallback: reads the last 2 days of trips for each tracked
+ * vehicle (oldest first) and handles any start or end the webhook missed,
+ * then turns stops that have lasted the minimum into visits. One check at a
+ * time (last_check_error = "Checking now…" is the lock, let go after 5 minutes).
+ */
+export async function runCheck(): Promise<CheckResult> {
+  const result: CheckResult = { vehicles: 0, trips: 0, stops: 0, visits: 0, error: "" };
+  const claimed = (await getSql().query(
+    `UPDATE bouncie_connection SET last_check_error = $1, last_checked_at = now()
+     WHERE id = 1 AND (last_check_error <> $1 OR last_checked_at IS NULL OR last_checked_at < now() - interval '5 minutes')
+     RETURNING id`,
+    [CHECK_RUNNING]
+  )) as unknown[];
+  if (claimed.length === 0) return { ...result, busy: true };
+  const startedAt = Date.now();
+  try {
+    const token = await accessToken();
+    if (!token) throw new Error("Bouncie is not connected.");
+    result.vehicles = await syncVehicles(token);
+    const settings = await getSettings();
+    const tracked = (await getSql()`SELECT imei FROM bouncie_vehicles WHERE track_visits AND in_bouncie AND staff_id IS NOT NULL`) as { imei: string }[];
+    const visitsBefore = await autoStopCount();
+    const now = new Date();
+    const from = new Date(now.getTime() - 2 * 86_400_000);
+    for (const { imei } of tracked) {
+      if (Date.now() - startedAt > 4 * 60_000) throw new Error("Stopped at the time limit. The next check goes on.");
+      const trips = await bouncieGet<BouncieTrip[]>(token, "trips", {
+        imei,
+        "gps-format": "geojson",
+        "starts-after": from.toISOString(),
+        "ends-before": new Date(now.getTime() + 60_000).toISOString(),
+      });
+      const list = (Array.isArray(trips) ? trips : [])
+        .map((trip) => ({ trip, id: text(trip.transactionId), start: when(trip.startTime), end: when(trip.endTime) }))
+        .filter((t) => t.id && t.start)
+        .sort((a, b) => a.start!.getTime() - b.start!.getTime());
+      for (const t of list) {
+        result.trips += 1;
+        // Start first (the departure from the stop before), then the end (a new stop). Each runs once per trip.
+        await handleTripStart(imei, t.id, t.start!, "check", settings.minStopMin);
+        if (t.end) {
+          const outcome = await handleTripEnd({ imei, transactionId: t.id, endedAt: t.end, startedAt: t.start, endPoint: tripEndPoint(t.trip) }, "check", settings, token);
+          if (outcome === "stop") result.stops += 1;
+        }
+      }
+    }
+    // Trip ends whose location was not ready last time (the webhook came first).
+    const pending = (await getSql()`
+      SELECT transaction_id, imei, started_at, ended_at FROM bouncie_trips
+      WHERE end_done_at IS NULL AND ended_at IS NOT NULL AND ended_at > now() - interval '1 day'
+        AND imei IN (SELECT imei FROM bouncie_vehicles WHERE track_visits AND in_bouncie AND staff_id IS NOT NULL)
+      ORDER BY ended_at LIMIT 50
+    `) as { transaction_id: string; imei: string; started_at: string | Date | null; ended_at: string | Date }[];
+    for (const trip of pending) {
+      await handleTripEnd(
+        { imei: trip.imei, transactionId: trip.transaction_id, endedAt: new Date(trip.ended_at), startedAt: trip.started_at ? new Date(trip.started_at) : null },
+        "check",
+        settings,
+        token
+      );
+    }
+    // Still parked at an account after the minimum: the visit is made now.
+    const waiting = (await getSql()`SELECT id FROM bouncie_stops WHERE status = 'waiting' ORDER BY arrived_at LIMIT 200`) as { id: number }[];
+    for (const stop of waiting) await settleStop(Number(stop.id), settings.minStopMin);
+    result.visits = (await autoStopCount()) - visitsBefore;
+  } catch (error) {
+    result.error = error instanceof BouncieApiError && error.status === 401 ? "Bouncie refused the login. Connect Bouncie again." : errorText(error);
+  } finally {
+    await getSql()`UPDATE bouncie_connection SET last_check_error = ${result.error} WHERE id = 1`;
+  }
+  return result;
+}
+
+async function autoStopCount(): Promise<number> {
+  const rows = (await getSql()`SELECT count(*)::int AS n FROM bouncie_stops WHERE status = 'visit'`) as { n: number }[];
+  return rows[0]?.n ?? 0;
+}
+
+/* ---------- what visits show (staff only) ---------- */
+
+export type VisitTimes = {
+  /** '' = typed in by staff, 'bouncie' = made by Bouncie. */
+  source: string;
+  arrivedAt: string;
+  departedAt: string;
+  /** Minutes on site, all stops added up ("" while the vehicle is still there). */
+  minutesOnSite: number | null;
+  vehicle: string;
+};
+
+/** Per visit id: where it came from, and its Bouncie arrival / departure / time on site. Empty before migration 101. */
+export async function visitTimesById(visitId?: string): Promise<Map<string, VisitTimes>> {
+  const out = new Map<string, VisitTimes>();
+  if (!(await bouncieReady())) return out;
+  try {
+    const rows = (await getSql().query(
+      `SELECT v.visit_id, v.source,
+              min(st.arrived_at) AS arrived_at,
+              CASE WHEN bool_or(st.departed_at IS NULL) THEN NULL ELSE max(st.departed_at) END AS departed_at,
+              CASE WHEN bool_or(st.departed_at IS NULL) THEN NULL
+                   ELSE round(sum(extract(epoch FROM st.departed_at - st.arrived_at)) / 60)::int END AS minutes,
+              min(NULLIF(btrim(bv.nickname), '')) AS vehicle
+       FROM visits v
+       LEFT JOIN bouncie_stops st ON st.visit_id = v.visit_id AND st.status = 'visit'
+       LEFT JOIN bouncie_vehicles bv ON bv.imei = st.imei
+       WHERE (v.source <> '' OR st.id IS NOT NULL) AND ($1::text IS NULL OR v.visit_id = $1::text)
+       GROUP BY v.visit_id, v.source`,
+      [visitId ?? null]
+    )) as { visit_id: string; source: string; arrived_at: string | Date | null; departed_at: string | Date | null; minutes: number | null; vehicle: string | null }[];
+    for (const row of rows) {
+      out.set(row.visit_id, {
+        source: row.source,
+        arrivedAt: iso(row.arrived_at),
+        departedAt: iso(row.departed_at),
+        minutesOnSite: row.minutes === null ? null : Number(row.minutes),
+        vehicle: row.vehicle ?? "",
+      });
+    }
+  } catch (error) {
+    console.error("[bouncie] visit times:", errorText(error));
+  }
+  return out;
+}

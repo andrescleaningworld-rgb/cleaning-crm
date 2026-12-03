@@ -113,6 +113,11 @@ const PUBLIC_PATHS = [
   // The Email Blast's Unsubscribe link: opened by the customer with no
   // login. The page checks its signed link itself (lib/blastLink.ts).
   "/unsubscribe",
+  // Bouncie's webhook (trip start / trip end): sent by Bouncie with no login
+  // cookie. The route checks Bouncie's webhook key header itself
+  // (lib/bouncie.ts webhookAllowed). Exact-or-subpath match, so the staff
+  // API /api/bouncie (Settings -> Bouncie) stays behind the login.
+  "/api/bouncie/webhook",
 ];
 
 // Dedicated, single-purpose subcontractor endpoints (no mixed login action

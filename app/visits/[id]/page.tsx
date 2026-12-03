@@ -6,7 +6,7 @@ import { PinButton, usePinInfo } from "../../components/pin-to-board";
 import AccountLink from "../../components/AccountLink";
 import { parseISO } from "@/lib/dateUtils";
 import { fetchWithTimeout } from "@/lib/fetchWithTimeout";
-import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, Sheet, SkeletonList, TextAreaField } from "@/app/ui";
+import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, Sheet, SkeletonList, StatusPill, TextAreaField } from "@/app/ui";
 import { DraftNotice, useFormDraft } from "@/app/components/form-draft";
 import { useVisitTypes } from "@/app/components/use-visit-types";
 
@@ -33,11 +33,23 @@ type EditLogEntry = {
   changeSummary: string;
 };
 
+// Bouncie (staff only): source 'bouncie' = the visit was logged when a company
+// vehicle parked at the account. Arrival / departure / time on site come from
+// the vehicle's stops there (lib/pg/bouncie.ts).
+type BouncieTimes = {
+  source: string;
+  arrivedAt: string;
+  departedAt: string;
+  minutesOnSite: number | null;
+  vehicle: string;
+};
+
 type VisitApiResponse = {
   success?: boolean;
   error?: string;
   visit?: Visit;
   editHistory?: EditLogEntry[];
+  bouncie?: BouncieTimes | null;
 };
 
 // Raw shape returned by GET /api/accounts — only the fields this page reads.
@@ -80,6 +92,21 @@ function formatDate(value: string): string {
   const date = parseISO(text);
   if (Number.isNaN(date.getTime())) return text;
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** "9:05 AM". */
+function formatTime(value: string): string {
+  const date = new Date(clean(value));
+  if (!clean(value) || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+/** "1 h 25 min". */
+function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} min`;
+  return m ? `${h} h ${m} min` : `${h} h`;
 }
 
 function formatDateTime(value: string): string {
@@ -136,6 +163,7 @@ export default function VisitDetailPage() {
 
   const [visit, setVisit] = useState<Visit | null>(null);
   const [editHistory, setEditHistory] = useState<EditLogEntry[]>([]);
+  const [bouncie, setBouncie] = useState<BouncieTimes | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -176,6 +204,7 @@ export default function VisitDetailPage() {
       }
       setVisit(data.visit);
       setEditHistory(data.editHistory || []);
+      setBouncie(data.bouncie ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load this visit.");
     } finally {
@@ -301,6 +330,9 @@ export default function VisitDetailPage() {
   }
 
   const latestEdit = editHistory[0];
+  // Made by Bouncie: it needs info until a manager adds notes.
+  const autoVisit = bouncie?.source === "bouncie";
+  const needsInfo = autoVisit && !clean(visit.notes);
 
   return (
     <Screen
@@ -317,6 +349,22 @@ export default function VisitDetailPage() {
         />
       }
     >
+      {autoVisit ? (
+        <Card title="Auto (Bouncie)" right={needsInfo ? <StatusPill kind="needs-you">Needs info</StatusPill> : <StatusPill kind="done">Info added</StatusPill>}>
+          <p className="ui-card-text">
+            Logged by itself when {clean(visit.completedBy) || "the driver"}&apos;s vehicle parked here.
+            {needsInfo ? " Add the notes, condition and any follow-up." : ""}
+          </p>
+          {needsInfo ? (
+            <div style={{ marginTop: 12 }}>
+              <BigButton icon="plus" onClick={startEditing}>
+                Add visit info
+              </BigButton>
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Card title="Visit Details">
         <dl className="ui-details">
           <div className="ui-detail">
@@ -332,6 +380,28 @@ export default function VisitDetailPage() {
               {accountLookupDone && !linkedAccount ? <span className="ui-muted"> (no matching account on file, so no link)</span> : null}
             </dd>
           </div>
+          {bouncie?.arrivedAt ? (
+            <>
+              <div className="ui-detail">
+                <dt>Arrived</dt>
+                <dd>{formatTime(bouncie.arrivedAt)}</dd>
+              </div>
+              <div className="ui-detail">
+                <dt>Left</dt>
+                <dd>{bouncie.departedAt ? formatTime(bouncie.departedAt) : "Still there"}</dd>
+              </div>
+              <div className="ui-detail">
+                <dt>Time on site</dt>
+                <dd>{bouncie.minutesOnSite === null ? "Not known yet" : formatMinutes(bouncie.minutesOnSite)}</dd>
+              </div>
+              {bouncie.vehicle ? (
+                <div className="ui-detail">
+                  <dt>Vehicle</dt>
+                  <dd>{bouncie.vehicle}</dd>
+                </div>
+              ) : null}
+            </>
+          ) : null}
           <div className="ui-detail">
             <dt>Visit Type</dt>
             <dd>{clean(visit.visitType) || "None"}</dd>

@@ -446,6 +446,9 @@ export default function ReportsPage() {
   const [managerFilter, setManagerFilter] = useState("All");
   const [subcontractorFilter, setSubcontractorFilter] = useState("All");
   const [salespersonFilter, setSalespersonFilter] = useState("All");
+  // Visits report only: who did the visit, and Auto (Bouncie) / Manual.
+  const [employeeFilter, setEmployeeFilter] = useState("All");
+  const [sourceFilter, setSourceFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [minRevenueFilter, setMinRevenueFilter] = useState("");
   const [maxRevenueFilter, setMaxRevenueFilter] = useState("");
@@ -538,6 +541,15 @@ export default function ReportsPage() {
 
     return ["All", ...Array.from(names).sort()];
   }, [accounts]);
+
+  const employees = useMemo(() => {
+    const names = new Set<string>();
+    visits.forEach((visit) => {
+      const name = getVisitManager(visit);
+      if (name) names.add(name);
+    });
+    return ["All", ...Array.from(names).sort((a, b) => a.localeCompare(b))];
+  }, [visits]);
 
   const salespeople = useMemo(() => {
     const names = new Set<string>();
@@ -746,11 +758,13 @@ export default function ReportsPage() {
           (managerFilter === "All" || managerMatches(getVisitManager(visit), managerFilter)) &&
           (subcontractorFilter === "All" || (account ? getSubcontractor(account) : "") === subcontractorFilter) &&
           (statusFilter === "All" || (account ? getStatus(account) : "") === statusFilter) &&
+          (employeeFilter === "All" || getVisitManager(visit) === employeeFilter) &&
+          (sourceFilter === "All" || getVisitSource(visit) === sourceFilter) &&
           rowMatchesSearch(visit, search)
         );
       })
       .sort((a, b) => (getDate(getVisitDate(b))?.getTime() || 0) - (getDate(getVisitDate(a))?.getTime() || 0));
-  }, [visits, accountForVisit, dateRange, managerFilter, subcontractorFilter, statusFilter, search]);
+  }, [visits, accountForVisit, dateRange, managerFilter, subcontractorFilter, statusFilter, employeeFilter, sourceFilter, search]);
 
   const visitsPerManager = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1446,6 +1460,30 @@ export default function ReportsPage() {
               </select>
             </div>
 
+            {reportType === "Visits" ? (
+              <>
+                <div>
+                  <label className="ui-label">Employee</label>
+                  <select value={employeeFilter} onChange={(event) => setEmployeeFilter(event.target.value)} className="ui-input w-full">
+                    {employees.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="ui-label">Source</label>
+                  <select value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)} className="ui-input w-full">
+                    <option value="All">All</option>
+                    <option value="Auto">Auto (Bouncie)</option>
+                    <option value="Manual">Manual</option>
+                  </select>
+                </div>
+              </>
+            ) : null}
+
             <div>
               <label className="ui-label">
                 Min Revenue
@@ -2063,7 +2101,11 @@ export default function ReportsPage() {
                     <tr className="border-b bg-gray-50 text-gray-600">
                       <th className="px-4 py-3">Date</th>
                       <th className="px-4 py-3">Account</th>
-                      <th className="px-4 py-3">Visited By</th>
+                      <th className="px-4 py-3">Employee</th>
+                      <th className="px-4 py-3">Arrival</th>
+                      <th className="px-4 py-3">Departure</th>
+                      <th className="px-4 py-3">Time on site</th>
+                      <th className="px-4 py-3">Source</th>
                       <th className="px-4 py-3">Subcontractor</th>
                       <th className="px-4 py-3">Type / Notes</th>
                     </tr>
@@ -2072,7 +2114,7 @@ export default function ReportsPage() {
                   <tbody>
                     {visitsList.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-gray-500">
+                        <td colSpan={9} className="px-4 py-6 text-center text-gray-500">
                           No visits found for this filter.
                         </td>
                       </tr>
@@ -2089,6 +2131,10 @@ export default function ReportsPage() {
                               />
                             </td>
                             <td className="px-4 py-3">{getVisitManager(visit) || "-"}</td>
+                            <td className="px-4 py-3 whitespace-nowrap">{visitTime(visit, "arrivedAt")}</td>
+                            <td className="px-4 py-3 whitespace-nowrap">{visitTime(visit, "departedAt")}</td>
+                            <td className="px-4 py-3 whitespace-nowrap">{visitOnSite(visit)}</td>
+                            <td className="px-4 py-3">{getVisitSource(visit) === "Auto" ? "Auto (Bouncie)" : "Manual"}</td>
                             <td className="px-4 py-3">{(account && getSubcontractor(account)) || "-"}</td>
                             <td className="px-4 py-3">{visitSummary(visit)}</td>
                           </tr>
@@ -2309,6 +2355,29 @@ function getVisitDate(row: AnyRow) {
 /** Who made the visit. */
 function getVisitManager(row: AnyRow) {
   return getValue(row, ["manager", "Manager", "completedBy", "Completed By", "visitedBy", "Visited By"]);
+}
+
+/** "Auto" (logged by Bouncie) or "Manual" (typed in). Older answers have no source: Manual. */
+function getVisitSource(row: AnyRow) {
+  return getValue(row, ["source"]) === "Auto" ? "Auto" : "Manual";
+}
+
+/** Bouncie arrival or departure as "9:05 AM" ("-" when there is none). */
+function visitTime(row: AnyRow, key: "arrivedAt" | "departedAt") {
+  const value = getValue(row, [key]);
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return key === "departedAt" && getValue(row, ["arrivedAt"]) ? "Still there" : "-";
+  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+/** Time on site, "1 h 25 min" ("-" when not known). */
+function visitOnSite(row: AnyRow) {
+  const minutes = Number(row.minutesOnSite);
+  if (row.minutesOnSite === null || row.minutesOnSite === undefined || !Number.isFinite(minutes)) return "-";
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h === 0) return `${m} min`;
+  return m ? `${h} h ${m} min` : `${h} h`;
 }
 
 /** "Routine Visit: floors look good…": the type, then the notes cut short. */

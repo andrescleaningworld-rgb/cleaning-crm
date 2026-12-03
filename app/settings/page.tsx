@@ -971,6 +971,7 @@ export default function SettingsPage() {
           <Tile icon="status" label="Equipment Categories and Staff" href="/settings/equipment-categories" />
           {isOwner ? <Tile icon="visit" label="Activity Log" detail="Who changed what" href="/settings/activity-log" /> : null}
           {isOwner ? <Tile icon="key" label="Markate" detail="Connect Markate, and which items are recurring" href="/settings/markate" /> : null}
+          <Tile icon="visit" label="Bouncie" detail="Company vehicles log visits when they park at an account" href="/settings/bouncie" />
           <Tile icon="visit" label="Reminders & check-ins" detail="Sub insurance, at risk accounts, price reviews, customer check-in" href="/settings/reminders" />
           <Tile icon="camera" label="Site survey photos" detail="The shot list in the setup wizard" href="/settings/site-survey" />
           <Tile icon="print" label="Logs" detail="Account update history" href="/settings/logs" />
