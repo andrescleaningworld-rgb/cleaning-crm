@@ -19,9 +19,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useSearchParams } from "next/navigation";
 import AddPhotos from "./add-photos";
 import ImportPhotos from "./import-photos";
+import { MAX_SHARE, tooManyText, usePhotoShare } from "./share-photos";
 import AccountLink from "../components/AccountLink";
 import { AccountScopeBar, useAccountScope } from "../components/account-scope";
-import { AddButton, BigButton, Counts, EmptyState, ErrorBox, Field, PullToRefresh, Screen, SearchBar, Sheet, SkeletonList, Tips, showToast } from "@/app/ui";
+import { AddButton, BigButton, Icon, Counts, EmptyState, ErrorBox, Field, PullToRefresh, Screen, SearchBar, Sheet, SkeletonList, Tips, showToast } from "@/app/ui";
 
 type Photo = {
   id: number;
@@ -158,9 +159,18 @@ function PlayMark() {
   );
 }
 
-function Thumb({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
+/** A tile. In Select mode (checked is true / false) a tap ticks it instead of opening it. */
+function Thumb({ photo, onOpen, checked }: { photo: Photo; onOpen: () => void; checked?: boolean }) {
+  const selecting = checked !== undefined;
+  const name = `${isVideo(photo) ? "Video. " : ""}${label(photo)}${photo.accountName ? `, ${photo.accountName}` : ""}`;
   return (
-    <button type="button" className="ph-thumb" onClick={onOpen} aria-label={`${isVideo(photo) ? "Video. " : ""}${label(photo)}${photo.accountName ? `, ${photo.accountName}` : ""}. Open full screen.`}>
+    <button
+      type="button"
+      className={`ph-thumb${checked ? " ph-thumb-checked" : ""}`}
+      onClick={onOpen}
+      aria-pressed={selecting ? checked : undefined}
+      aria-label={selecting ? `${name}. ${checked ? "Picked. Tap to unpick." : "Tap to pick."}` : `${name}. Open full screen.`}
+    >
       {isVideo(photo) ? (
         <>
           {photo.thumbUrl ? (
@@ -179,6 +189,11 @@ function Thumb({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
       )}
       <SiteBadge photo={photo} />
       <span className="ph-label">{label(photo)}</span>
+      {selecting ? (
+        <span className="ph-check" aria-hidden="true">
+          {checked ? "✓" : ""}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -238,6 +253,8 @@ function Viewer({
   onClose,
   onStar,
   onHide,
+  onShare,
+  sharing,
 }: {
   photos: Photo[];
   index: number;
@@ -245,6 +262,9 @@ function Viewer({
   onClose: () => void;
   onStar: (photo: Photo, on: boolean) => Promise<void>;
   onHide: (photo: Photo, hidden: boolean) => Promise<void>;
+  /** Share just this photo (share-photos.tsx). */
+  onShare: (photo: Photo) => void;
+  sharing: boolean;
 }) {
   const photo = photos[index];
   const [starring, setStarring] = useState(false);
@@ -368,6 +388,10 @@ function Viewer({
               {photo.hiddenFromCustomer ? "🚫 Hidden from customer · Show it" : "👁 Customer sees it · Hide"}
             </button>
           ) : null}
+          <button type="button" className="ui-btn ui-btn-second ph-viewer-original" disabled={sharing} aria-busy={sharing || undefined} onClick={() => onShare(photo)}>
+            {sharing ? <span className="ui-spinner" aria-hidden="true" /> : <Icon name="share" />}
+            <span>{sharing ? "Getting the photo…" : "Share"}</span>
+          </button>
           <a className="ui-btn ui-btn-second ph-viewer-original" href={photo.url} target="_blank" rel="noopener noreferrer">
             {photo.originalUrl ? "Stamped photo" : isVideo(photo) ? "Open the video" : "Original file"}
           </a>
@@ -435,6 +459,10 @@ function PhotosContent() {
   const [picker, setPicker] = useState<"account" | "kind" | "date" | null>(null);
   const [viewer, setViewer] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  // Select mode: tap tiles to pick which ones to share.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const { share, sheet: shareSheet, busy: shareBusy } = usePhotoShare(kind);
   const sentinel = useRef<HTMLDivElement>(null);
 
   // The search box waits a moment after the last key.
@@ -504,6 +532,38 @@ function PhotosContent() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Other photos showing (another account, other filters): Select mode starts over.
+  useEffect(() => {
+    setSelecting(false);
+    setSelected(new Set());
+  }, [query, account]);
+
+  const pickedPhotos = useMemo(() => photos.filter((photo) => selected.has(photo.id)), [photos, selected]);
+  function togglePick(photo: Photo) {
+    if (!selected.has(photo.id) && selected.size >= MAX_SHARE) {
+      showToast(tooManyText(selected.size + 1), "bad");
+      return;
+    }
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(photo.id)) next.delete(photo.id);
+      else next.add(photo.id);
+      return next;
+    });
+  }
+  /** A tile was tapped: ticked in Select mode, full screen otherwise. */
+  const tap = (photo: Photo, index: number) => (selecting ? togglePick(photo) : setViewer(index));
+  const canShare = state === "ready" && Boolean(account) && photos.length > 0;
+  function shareShowing() {
+    if (selecting) {
+      if (pickedPhotos.length === 0) {
+        showToast("Tap the photos you want first.", "bad");
+        return;
+      }
+      void share(pickedPhotos);
+    } else void share(photos, more);
+  }
 
   const loadMore = useCallback(async () => {
     if (!account || loadingMore || !more || photos.length === 0) return;
@@ -605,7 +665,19 @@ function PhotosContent() {
       title="Photos"
       subtitle="Every photo in the app, by account, issue and date."
       backHref="/"
-      addAction={state === "ready" ? <AddButton onClick={() => setAdding(true)}>Add photos</AddButton> : undefined}
+      addAction={
+        state === "ready" ? (
+          <>
+            {/* Shares what is showing after the filters, or the ones picked in Select mode. */}
+            {canShare ? (
+              <BigButton kind="second" icon="share" busy={shareBusy && viewer === null} busyLabel="Getting the photos…" onClick={shareShowing}>
+                {selecting ? (pickedPhotos.length > 0 ? `Share ${pickedPhotos.length} selected` : "Share selected") : `Share ${photos.length}${more ? "+" : ""} photo${photos.length === 1 && !more ? "" : "s"}`}
+              </BigButton>
+            ) : null}
+            <AddButton onClick={() => setAdding(true)}>Add photos</AddButton>
+          </>
+        ) : undefined
+      }
     >
       {account && account === (params.get("account") ?? "") ? <AccountScopeBar scope={scope} what="photos" /> : null}
       {/* One account's Photos (from its page): bring in old crew photos for the customer portal. */}
@@ -679,6 +751,20 @@ function PhotosContent() {
               : photos.length === 0
                 ? "No photos"
                 : `Showing ${photos.length}${more ? "+" : ""} photos`}
+            {canShare ? " · " : ""}
+            {canShare ? (
+              <button
+                type="button"
+                className="ui-link ph-clear"
+                aria-pressed={selecting}
+                onClick={() => {
+                  setSelecting(!selecting);
+                  setSelected(new Set());
+                }}
+              >
+                {selecting ? "Cancel" : "Select"}
+              </button>
+            ) : null}
             {filtersOn ? " · " : ""}
             {filtersOn ? (
               <button type="button" className="ui-link ph-clear" onClick={clearFilters}>
@@ -720,29 +806,39 @@ function PhotosContent() {
               }
             />
           ) : (
-            groups.map((entry) => (
-              <section key={entry.name} className="ph-group" aria-label={entry.name}>
-                <div className="ui-card-row">
-                  <h2 className="ui-section-title">{entry.isAccount ? <AccountLink accountId={entry.accountId} name={entry.name} /> : entry.name}</h2>
-                  <span className="ui-muted">
-                    {entry.total} photo{entry.total === 1 ? "" : "s"}
-                  </span>
-                </div>
-                {entry.pairs.map((pair) => (
-                  <div key={`${pair.before.photo.id}-${pair.after.photo.id}`} className="ph-pair">
-                    <Thumb photo={pair.before.photo} onOpen={() => setViewer(pair.before.index)} />
-                    <Thumb photo={pair.after.photo} onOpen={() => setViewer(pair.after.index)} />
+            <>
+              {selecting ? (
+                <p className="ph-select-bar" role="status">
+                  Tap the photos to share ({pickedPhotos.length} of up to {MAX_SHARE} picked).{" "}
+                  <button type="button" className="ui-link ph-clear" onClick={() => (setSelecting(false), setSelected(new Set()))}>
+                    Cancel
+                  </button>
+                </p>
+              ) : null}
+              {groups.map((entry) => (
+                <section key={entry.name} className="ph-group" aria-label={entry.name}>
+                  <div className="ui-card-row">
+                    <h2 className="ui-section-title">{entry.isAccount ? <AccountLink accountId={entry.accountId} name={entry.name} /> : entry.name}</h2>
+                    <span className="ui-muted">
+                      {entry.total} photo{entry.total === 1 ? "" : "s"}
+                    </span>
                   </div>
-                ))}
-                {entry.rest.length > 0 ? (
-                  <div className="ph-grid">
-                    {entry.rest.map((item) => (
-                      <Thumb key={item.photo.id} photo={item.photo} onOpen={() => setViewer(item.index)} />
-                    ))}
-                  </div>
-                ) : null}
-              </section>
-            ))
+                  {entry.pairs.map((pair) => (
+                    <div key={`${pair.before.photo.id}-${pair.after.photo.id}`} className="ph-pair">
+                      <Thumb photo={pair.before.photo} onOpen={() => tap(pair.before.photo, pair.before.index)} checked={selecting ? selected.has(pair.before.photo.id) : undefined} />
+                      <Thumb photo={pair.after.photo} onOpen={() => tap(pair.after.photo, pair.after.index)} checked={selecting ? selected.has(pair.after.photo.id) : undefined} />
+                    </div>
+                  ))}
+                  {entry.rest.length > 0 ? (
+                    <div className="ph-grid">
+                      {entry.rest.map((item) => (
+                        <Thumb key={item.photo.id} photo={item.photo} onOpen={() => tap(item.photo, item.index)} checked={selecting ? selected.has(item.photo.id) : undefined} />
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+              ))}
+            </>
           )}
 
           <div ref={sentinel} aria-hidden="true" />
@@ -804,7 +900,8 @@ function PhotosContent() {
         <Field label="To" type="date" optional value={to} onChange={(event) => (setTo(event.target.value), setDateChoice("pick"))} />
       </Sheet>
 
-      {viewer !== null ? <Viewer photos={photos} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} onStar={starPhoto} onHide={hidePhoto} /> : null}
+      {viewer !== null ? <Viewer photos={photos} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} onStar={starPhoto} onHide={hidePhoto} onShare={(photo) => void share([photo])} sharing={shareBusy} /> : null}
+      {shareSheet}
     </Screen>
   );
 }

@@ -4325,6 +4325,58 @@ a.ui-stat {
   outline-offset: 2px;
 }
 
+/* Photos → Select: a big tick on each tile (app/photos/page.tsx Thumb). */
+.ph-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 36px;
+  height: 36px;
+  border: 3px solid #ffffff;
+  border-radius: 999px;
+  background: rgba(16, 35, 63, 0.45);
+  color: #ffffff;
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 30px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.ph-thumb-checked {
+  outline: 4px solid var(--ui-green);
+  outline-offset: -4px;
+}
+
+.ph-thumb-checked .ph-check {
+  border-color: var(--ui-green);
+  background: var(--ui-green);
+}
+
+.ph-select-bar {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ui-surface-2);
+  font-weight: 700;
+}
+
+/* Photos → Share sheet: one big button per way. */
+.ph-share-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ph-share-options .ui-btn {
+  width: 100%;
+}
+
+/* A toast from the full-screen viewer shows above it. */
+body:has(.ph-viewer) .ui-toast-region {
+  z-index: 90;
+}
+
 /* Photos, first view: one card per account (thumbnail, name, how many). */
 .ph-accounts {
   display: grid;

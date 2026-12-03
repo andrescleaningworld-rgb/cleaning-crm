@@ -51,6 +51,7 @@ const ICON_PATHS = {
   camera: "M4 8h3l1.5-2h7L17 8h3v11H4V8zm8 8a3 3 0 100-6 3 3 0 000 6z",
   inbox: "M4 13l2.5-8h11L20 13v6H4v-6zm0 0h5a3 3 0 006 0h5",
   chevron: "M9 5l7 7-7 7",
+  share: "M12 15V4m0 0L8 8m4-4l4 4M5 13v6h14v-6",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
