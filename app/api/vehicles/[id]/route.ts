@@ -4,7 +4,11 @@
 //   mileage     — Update mileage (office: sets the number as typed)
 //   logService  — Log service (marks the item done, records mileage)
 //   saveItem    — add / edit a service item (itemId omitted = add)
+//   oilInterval — the oil change reminder: every N miles (+ the last one's mileage)
+//   linkBouncie — link / unlink a Bouncie vehicle (migration 102), then read its mileage
 //   retire / restore — active=false/true (no hard delete)
+// Only oil changes remind (by mileage); every other service is just logged.
+// An oil change logged takes its Pin Board paper down (lib/pg/vehicle-maintenance.ts).
 // Postgres only (lib/vehiclesDb.ts); no Sheets access here.
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -15,17 +19,30 @@ import {
   logService,
   recordMileage,
   saveServiceItem,
+  setBouncieLink,
   setVehicleActive,
   updateVehicle,
 } from "@/lib/vehiclesDb";
-import { parseDate, parseMileage, parseServiceItemInput, parseVehicleInput } from "@/lib/vehicleInput";
-import { SERVICE_TYPES, todayInCompanyTz } from "@/lib/vehicleDue";
+import { parseDate, parseMileage, parsePositiveInt, parseServiceItemInput, parseVehicleInput } from "@/lib/vehicleInput";
+import { DEFAULT_OIL_MILES, OIL_CHANGE, SERVICE_TYPES, isOilChangeItem, todayInCompanyTz } from "@/lib/vehicleDue";
+import { bouncieVehicleChoices } from "@/lib/pg/bouncie";
+import { checkOilPins, clearOilPin, maintenanceReady, syncBouncieMileage } from "@/lib/pg/vehicle-maintenance";
 import { getAdminIdentity } from "@/lib/adminSession";
 import { logActivity } from "@/lib/activityLog";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 const bad = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status });
+
+/** The oil change paper on the Pin Board: checked after anything that moves the countdown. Never stops the save. */
+async function oilPinsAfter(what: string, clearVehicleId?: number) {
+  try {
+    if (clearVehicleId !== undefined) await clearOilPin(clearVehicleId);
+    await checkOilPins();
+  } catch (error) {
+    console.error(`[vehicles] oil pins after ${what}:`, error instanceof Error ? error.message : "failed");
+  }
+}
 
 export async function GET(_request: NextRequest, { params }: RouteContext) {
   try {
@@ -60,6 +77,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       const mileage = parseMileage(body.mileage);
       if (mileage === null || Number.isNaN(mileage)) return bad("Type the mileage.");
       await recordMileage({ vehicleId: id, mileage, staffId: actor?.staffId ?? null, source: "office", force: true });
+      await oilPinsAfter("mileage");
       detail = `Mileage set to ${mileage}`;
     } else if (action === "logService") {
       const doneOn = parseDate(body.doneOn) ?? todayInCompanyTz();
@@ -71,15 +89,13 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       if (Number.isNaN(mileage)) return bad("Mileage doesn't look right.");
       if (cost !== null && (!Number.isFinite(cost) || cost < 0 || cost > 1_000_000)) return bad("Cost doesn't look right.");
 
-      // Type = one of the quick-picks, or the name of one of this vehicle's
-      // own active reminders. A type that matches a reminder (e.g. "Oil
-      // change") marks that reminder done, which restarts its countdown.
+      // Type = one of the quick-picks. Only "Oil change" has a reminder: logging
+      // it marks the reminder done, which restarts its countdown. The rest are just logged.
       const serviceType = String(body.serviceType ?? "").trim();
+      if (!(SERVICE_TYPES as readonly string[]).includes(serviceType)) return bad("Tap what was done.");
+      const isOil = serviceType === OIL_CHANGE;
       const items = await listServiceItems([id]);
-      const matchingItem = items.find((i) => i.active && i.name.trim().toLowerCase() === serviceType.toLowerCase()) ?? null;
-      if (!serviceType || !((SERVICE_TYPES as readonly string[]).includes(serviceType) || matchingItem)) {
-        return bad("Tap what was done.");
-      }
+      const matchingItem = isOil ? (items.find((i) => i.active && isOilChangeItem(i)) ?? null) : null;
       const notes = String(body.notes ?? "").trim().slice(0, 1000);
       await logService({
         vehicleId: id,
@@ -92,8 +108,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         cost: cost === null ? null : Math.round(cost * 100) / 100,
         receiptUrl: String(body.receiptUrl ?? "").trim().slice(0, 500),
         createdBy: actorName,
-        nextDueDate,
+        nextDueDate: isOil ? null : nextDueDate,
       });
+      await oilPinsAfter("log service", isOil ? id : undefined);
       detail = `Logged service: ${serviceType}${notes ? ` — ${notes}` : ""}`;
     } else if (action === "saveItem") {
       const input = parseServiceItemInput(body);
@@ -101,8 +118,35 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       const itemId = body.itemId ? Number(body.itemId) : null;
       await saveServiceItem(id, itemId, input);
       detail = `${itemId ? "Edited" : "Added"} service item: ${input.name}`;
+    } else if (action === "oilInterval") {
+      // The oil change reminder: every N miles (mileage only), and where the countdown starts.
+      const intervalMiles = parsePositiveInt(body.intervalMiles);
+      const lastDoneMileage = parseMileage(body.lastDoneMileage);
+      if (intervalMiles === null || Number.isNaN(intervalMiles) || intervalMiles < 500 || intervalMiles > 50_000) return bad("Type the miles between oil changes (500 to 50,000).");
+      if (Number.isNaN(lastDoneMileage)) return bad("Mileage doesn't look right.");
+      const oil = (await listServiceItems([id])).find((i) => isOilChangeItem(i)) ?? null;
+      await saveServiceItem(id, oil?.id ?? null, {
+        name: OIL_CHANGE,
+        intervalMiles,
+        intervalMonths: null,
+        dueDate: null,
+        lastDoneDate: oil?.lastDoneDate ?? null,
+        lastDoneMileage: lastDoneMileage ?? oil?.lastDoneMileage ?? null,
+        active: true,
+      });
+      await oilPinsAfter("oil interval");
+      detail = `Oil change every ${intervalMiles} mi${intervalMiles === DEFAULT_OIL_MILES ? " (default)" : ""}`;
+    } else if (action === "linkBouncie") {
+      if (!(await maintenanceReady())) return bad("Bouncie mileage is not turned on here yet (migration 102).");
+      const imei = String(body.imei ?? "").trim();
+      if (imei && !(await bouncieVehicleChoices()).some((choice) => choice.imei === imei && choice.inBouncie)) return bad("That Bouncie vehicle was not found.");
+      await setBouncieLink(id, imei || null);
+      // Its mileage right away (best effort: the daily check does it too).
+      if (imei) await syncBouncieMileage(id).catch(() => null);
+      detail = imei ? "Linked to Bouncie" : "Unlinked from Bouncie";
     } else if (action === "retire" || action === "restore") {
       await setVehicleActive(id, action === "restore");
+      if (action === "retire") await oilPinsAfter("retire", id);
       detail = action === "retire" ? "Retired" : "Restored";
     } else {
       return bad("Unknown action.");

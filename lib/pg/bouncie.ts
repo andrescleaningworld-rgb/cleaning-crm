@@ -289,10 +289,7 @@ export async function saveDriver(input: { staffId: string; imei: string; trackVi
   ]);
 }
 
-/** Reads Bouncie's vehicle list into bouncie_vehicles (names and VINs; who drives it and Track stay as set). */
-export async function syncVehicles(token?: string): Promise<number> {
-  const access = token ?? (await accessToken());
-  if (!access) throw new Error("Bouncie is not connected.");
+async function fetchAllVehicles(access: string): Promise<BouncieVehicle[]> {
   const all: BouncieVehicle[] = [];
   for (let skip = 0; skip < 1000; skip += 50) {
     const page = await bouncieGet<BouncieVehicle[]>(access, "vehicles", { limit: "50", ...(skip > 0 ? { skip: String(skip) } : {}) });
@@ -300,6 +297,54 @@ export async function syncVehicles(token?: string): Promise<number> {
     all.push(...page);
     if (page.length < 50) break;
   }
+  return all;
+}
+
+/** Reads Bouncie's vehicle list into bouncie_vehicles (names and VINs; who drives it and Track stay as set). */
+export async function syncVehicles(token?: string): Promise<number> {
+  const access = token ?? (await accessToken());
+  if (!access) throw new Error("Bouncie is not connected.");
+  return saveVehicleList(await fetchAllVehicles(access));
+}
+
+/**
+ * Every Bouncie vehicle's odometer (miles, rounded), by IMEI, read now, for
+ * Equipment -> Vehicles maintenance (lib/pg/vehicle-maintenance.ts). Covers
+ * all vehicles, tracked or not. Only the odometer is returned: the location
+ * Bouncie also sends is never read or kept. Also refreshes the vehicle names.
+ * null when Bouncie is not connected.
+ */
+export async function bouncieOdometers(): Promise<Map<string, number> | null> {
+  const access = await accessToken();
+  if (!access) return null;
+  const all = await fetchAllVehicles(access);
+  await saveVehicleList(all);
+  const out = new Map<string, number>();
+  for (const vehicle of all) {
+    const imei = text(vehicle.imei);
+    const odometer = Number(vehicle.stats?.odometer);
+    if (imei && Number.isFinite(odometer) && odometer >= 0) out.set(imei, Math.round(odometer));
+  }
+  return out;
+}
+
+/** The Bouncie vehicles to pick from (Equipment -> Vehicles link): names only. */
+export async function bouncieVehicleChoices(): Promise<{ imei: string; label: string; inBouncie: boolean }[]> {
+  if (!(await bouncieReady())) return [];
+  const rows = (await getSql()`SELECT imei, nickname, make_model, in_bouncie FROM bouncie_vehicles ORDER BY in_bouncie DESC, lower(nickname), imei`) as {
+    imei: string;
+    nickname: string;
+    make_model: string;
+    in_bouncie: boolean;
+  }[];
+  return rows.map((r) => ({
+    imei: r.imei,
+    label: r.nickname && r.make_model ? `${r.nickname} (${r.make_model})` : r.nickname || r.make_model || `IMEI ${r.imei}`,
+    inBouncie: r.in_bouncie,
+  }));
+}
+
+async function saveVehicleList(all: BouncieVehicle[]): Promise<number> {
   const seen: string[] = [];
   for (const vehicle of all) {
     const imei = text(vehicle.imei);

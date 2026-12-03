@@ -18,6 +18,8 @@ export type Vehicle = {
   driverStaffId: string | null;
   currentMileage: number | null;
   mileageUpdatedAt: string | null;
+  /** The linked Bouncie vehicle (migration 102). Office only: never sent to the tablet. */
+  bouncieImei: string | null;
   active: boolean;
   createdAt: string;
 };
@@ -56,7 +58,7 @@ export type VehicleMileageReading = {
   vehicleId: number;
   mileage: number;
   staffId: string | null;
-  source: "tablet" | "office" | "service";
+  source: "tablet" | "office" | "service" | "bouncie";
   // Lower than the vehicle's mileage at the time — kept, never used to
   // lower the mileage that drives service reminders.
   flaggedLower: boolean;
@@ -93,6 +95,7 @@ function rowToVehicle(row: Record<string, unknown>): Vehicle {
     driverStaffId: (row.driver_staff_id as string | null) ?? null,
     currentMileage: numOrNull(row.current_mileage),
     mileageUpdatedAt: row.mileage_updated_at ? toIso(row.mileage_updated_at) : null,
+    bouncieImei: (row.bouncie_imei as string | null | undefined) ?? null,
     active: row.active as boolean,
     createdAt: toIso(row.created_at),
   };
@@ -196,6 +199,20 @@ export async function updateVehicle(id: number, input: VehicleInput): Promise<vo
 export async function setVehicleActive(id: number, active: boolean): Promise<void> {
   const sql = getSql();
   await sql`UPDATE vehicles SET active = ${active}, updated_at = now() WHERE id = ${id}`;
+}
+
+// Link (or unlink, imei = null) a Bouncie vehicle. One Equipment vehicle per
+// Bouncie vehicle: linking it here takes it off any other. Migration 102.
+export async function setBouncieLink(id: number, imei: string | null): Promise<void> {
+  const sql = getSql();
+  if (imei) {
+    await sql.transaction([
+      sql`UPDATE vehicles SET bouncie_imei = NULL, updated_at = now() WHERE bouncie_imei = ${imei} AND id <> ${id}`,
+      sql`UPDATE vehicles SET bouncie_imei = ${imei}, updated_at = now() WHERE id = ${id}`,
+    ]);
+    return;
+  }
+  await sql`UPDATE vehicles SET bouncie_imei = NULL, updated_at = now() WHERE id = ${id}`;
 }
 
 // ─── Mileage ─────────────────────────────────────────────────────────────

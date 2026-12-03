@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
     const staffName = new Map((await fetchStaff()).map((s) => [s.id, s.name]));
     const origin = new URL(request.url).origin;
     const lines: string[] = [
-      `${itemCount} oil change${itemCount === 1 ? "" : "s"} due soon or overdue (due soon = within 500 mi or 30 days).`,
+      `${itemCount} oil change${itemCount === 1 ? "" : "s"} due soon or overdue (due soon = within 500 mi).`,
       "",
     ];
     for (const group of groups) {

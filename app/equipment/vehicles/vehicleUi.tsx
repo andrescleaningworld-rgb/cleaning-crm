@@ -5,7 +5,7 @@
 // screens (app/equipment/ui.tsx).
 import { useEffect, useState } from "react";
 import type { Vehicle, VehicleServiceItem, VehicleServiceLog } from "@/lib/vehiclesDb";
-import { DUE_RANK, computeDue, isOilChangeItem, todayInCompanyTz, type DueInfo, type DueLevel } from "@/lib/vehicleDue";
+import { DUE_RANK, computeDue, isOilChangeItem, oilStatus, todayInCompanyTz, type DueInfo, type DueLevel, type OilStatus } from "@/lib/vehicleDue";
 import type { Staff } from "../types";
 import { BigButton, EquipmentPhoto, ErrorNote, PhotoUploadButton, inputClass } from "../ui";
 
@@ -23,10 +23,58 @@ export function dueForVehicle(vehicle: Vehicle, items: VehicleServiceItem[]): { 
     .sort((a, b) => DUE_RANK[b.due.level] - DUE_RANK[a.due.level] || a.item.sortOrder - b.item.sortOrder);
 }
 
-// The oil change reminder's status for this vehicle (null = reminder off).
-export function oilDue(vehicle: Vehicle, items: VehicleServiceItem[]): DueInfo | null {
+// The oil change countdown for this vehicle, by mileage only ("Next oil
+// change at 52,000 mi — 400 mi left"). null = no oil change reminder.
+export function oilDue(vehicle: Vehicle, items: VehicleServiceItem[]): OilStatus | null {
   const oil = items.find((item) => item.vehicleId === vehicle.id && item.active && isOilChangeItem(item));
-  return oil ? computeDue(oil, vehicle.currentMileage) : null;
+  return oil ? oilStatus(oil, vehicle.currentMileage) : null;
+}
+
+// The badge on a vehicle card: green OK, yellow due soon (within 500 mi), red overdue.
+export function OilBadge({ level }: { level: DueLevel }) {
+  const style: Record<DueLevel, string> = {
+    green: "bg-green-600 text-white",
+    amber: "bg-amber-400 text-amber-950",
+    red: "bg-red-600 text-white",
+    gray: "bg-gray-200 text-gray-700",
+  };
+  const words: Record<DueLevel, string> = { green: "Oil OK", amber: "Oil due soon", red: "Oil overdue", gray: "Oil: not logged" };
+  return <span className={`inline-flex items-center rounded-full px-3 py-1 text-base font-black ${style[level]}`}>{words[level]}</span>;
+}
+
+export type BouncieChoice = { imei: string; label: string; inBouncie: boolean };
+export type BouncieInfo = { ready: boolean; connected: boolean; choices: BouncieChoice[] };
+
+// The Bouncie vehicles to link to (office only; names only, never a location).
+export function useBouncieChoices(): BouncieInfo {
+  const [info, setInfo] = useState<BouncieInfo>({ ready: false, connected: false, choices: [] });
+  useEffect(() => {
+    fetch("/api/vehicles/bouncie", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data: { success?: boolean } & Partial<BouncieInfo>) => {
+        if (data.success) setInfo({ ready: data.ready === true, connected: data.connected === true, choices: data.choices ?? [] });
+      })
+      .catch(() => {
+        // the Bouncie box just stays hidden until reload
+      });
+  }, []);
+  return info;
+}
+
+// Mileage from Bouncie now: every linked vehicle, or one. "" = done, else why not.
+export async function refreshBouncieMileage(vehicleId?: number): Promise<{ error: string; updated: number; mileage: number | null }> {
+  try {
+    const res = await fetch("/api/vehicles/bouncie", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "refresh", ...(vehicleId !== undefined ? { vehicleId } : {}) }),
+    });
+    const data = (await res.json()) as { success?: boolean; error?: string; updated?: number; mileage?: number | null };
+    if (!data.success) return { error: data.error || "Bouncie mileage did not load. Try again.", updated: 0, mileage: null };
+    return { error: "", updated: data.updated ?? 0, mileage: data.mileage ?? null };
+  } catch {
+    return { error: "No connection. Try again.", updated: 0, mileage: null };
+  }
 }
 
 // "Sep 10" (this year) or "Sep 10, 2025".

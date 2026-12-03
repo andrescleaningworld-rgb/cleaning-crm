@@ -98,16 +98,49 @@ export function computeDue(item: ServiceItemSchedule, currentMileage: number | n
 
 export const OIL_CHANGE = "Oil change";
 
-// The one reminder every new vehicle starts with: oil change every 5,000 mi
-// or 6 months, whichever comes first. More reminders can be added under
-// Edit → "Service reminders".
+export const DEFAULT_OIL_MILES = 5000;
+
+// The one reminder every vehicle has: oil change every 5,000 mi (by mileage
+// only; the interval is editable per vehicle). Every other service is just
+// logged, with no reminder (migration 102).
 export const DEFAULT_SERVICE_ITEMS: { name: string; intervalMiles: number | null; intervalMonths: number | null }[] = [
-  { name: OIL_CHANGE, intervalMiles: 5000, intervalMonths: 6 },
+  { name: OIL_CHANGE, intervalMiles: DEFAULT_OIL_MILES, intervalMonths: null },
 ];
 
-// "Log service" quick-pick types (a custom reminder's name can also be one).
-export const SERVICE_TYPES = [OIL_CHANGE, "Tires", "Alignment", "Balancing", "Brakes", "Repair", "Other"] as const;
+// "Log service" quick-pick types.
+export const SERVICE_TYPES = [OIL_CHANGE, "Tires", "Alignment", "Balancing", "Brakes", "Repair", "Inspection", "Other"] as const;
 
 export function isOilChangeItem(item: { name: string }): boolean {
   return item.name.trim().toLowerCase() === OIL_CHANGE.toLowerCase();
+}
+
+export type OilStatus = {
+  level: DueLevel;
+  /** "Next oil change at 52,000 mi — 400 mi left" (or "… 300 mi overdue"). */
+  text: string;
+  /** The mileage the next oil change is due at; null until an oil change (or its mileage) is logged. */
+  nextAt: number | null;
+  /** Miles left (below 0 = overdue); null when not known. */
+  milesLeft: number | null;
+  intervalMiles: number;
+};
+
+/**
+ * The oil change countdown, by mileage only: green OK, amber within 500 mi,
+ * red overdue, gray when there is no last oil change or no mileage yet.
+ * Shared by the Vehicles pages, the Pin Board paper and the Monday email.
+ */
+export function oilStatus(item: { intervalMiles: number | null; lastDoneMileage: number | null }, currentMileage: number | null): OilStatus {
+  const intervalMiles = item.intervalMiles && item.intervalMiles > 0 ? item.intervalMiles : DEFAULT_OIL_MILES;
+  if (item.lastDoneMileage === null) {
+    return { level: "gray", text: "Oil change: log the last one to start the countdown", nextAt: null, milesLeft: null, intervalMiles };
+  }
+  const nextAt = item.lastDoneMileage + intervalMiles;
+  if (currentMileage === null) {
+    return { level: "gray", text: `Next oil change at ${miles(nextAt)} — mileage not known yet`, nextAt, milesLeft: null, intervalMiles };
+  }
+  const milesLeft = nextAt - currentMileage;
+  const level: DueLevel = milesLeft < 0 ? "red" : milesLeft <= DUE_SOON_MILES ? "amber" : "green";
+  const tail = milesLeft < 0 ? `${miles(-milesLeft)} overdue` : `${miles(milesLeft)} left`;
+  return { level, text: `Next oil change at ${miles(nextAt)} — ${tail}`, nextAt, milesLeft, intervalMiles };
 }

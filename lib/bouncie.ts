@@ -180,7 +180,7 @@ export type BouncieVehicle = {
   vin?: unknown;
   nickName?: unknown;
   model?: { make?: unknown; name?: unknown; year?: unknown } | null;
-  stats?: { lastUpdated?: unknown; isRunning?: unknown; location?: { lat?: unknown; lon?: unknown } | null } | null;
+  stats?: { odometer?: unknown; lastUpdated?: unknown; isRunning?: unknown; location?: { lat?: unknown; lon?: unknown } | null } | null;
 };
 
 export type BouncieTrip = {

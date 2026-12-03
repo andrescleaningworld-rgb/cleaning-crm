@@ -37,6 +37,10 @@
     {
       "path": "/api/cron/bouncie-visits",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/vehicle-mileage",
+      "schedule": "0 11 * * *"
     }
   ]
 }
