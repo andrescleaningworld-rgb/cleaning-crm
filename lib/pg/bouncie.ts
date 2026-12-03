@@ -23,6 +23,7 @@
 
 import { getSql } from "@/lib/db";
 import { addVisit } from "@/lib/pg/visits";
+import { pushBouncieDriversToEquipment, syncEquipmentFromBouncie, type BouncieCar, type EquipmentSyncResult } from "@/lib/pg/bouncie-equipment";
 import {
   BouncieApiError,
   BouncieAuthError,
@@ -287,6 +288,8 @@ export async function saveDriver(input: { staffId: string; imei: string; trackVi
     sql`UPDATE bouncie_vehicles SET staff_id = NULL, track_visits = FALSE, updated_by = ${by}, updated_at = now() WHERE staff_id = ${staffId} AND imei <> ${imei}`,
     sql`UPDATE bouncie_vehicles SET staff_id = ${staffId}, track_visits = ${input.trackVisits}, updated_by = ${by}, updated_at = now() WHERE imei = ${imei}`,
   ]);
+  // Equipment -> Vehicles: the driver follows (Settings -> Bouncie wins). Never stops the save.
+  await pushBouncieDriversToEquipment().catch((error) => console.error("[bouncie] equipment drivers:", errorText(error)));
 }
 
 async function fetchAllVehicles(access: string): Promise<BouncieVehicle[]> {
@@ -300,32 +303,26 @@ async function fetchAllVehicles(access: string): Promise<BouncieVehicle[]> {
   return all;
 }
 
-/** Reads Bouncie's vehicle list into bouncie_vehicles (names and VINs; who drives it and Track stay as set). */
+/**
+ * Reads Bouncie's vehicle list into bouncie_vehicles (names and VINs; who
+ * drives it and Track stay as set) and fills Equipment -> Vehicles from it
+ * (lib/pg/bouncie-equipment.ts). Returns how many Bouncie vehicles there are.
+ */
 export async function syncVehicles(token?: string): Promise<number> {
   const access = token ?? (await accessToken());
   if (!access) throw new Error("Bouncie is not connected.");
-  return saveVehicleList(await fetchAllVehicles(access));
+  return (await saveVehicleList(await fetchAllVehicles(access))).count;
 }
 
 /**
- * Every Bouncie vehicle's odometer (miles, rounded), by IMEI, read now, for
- * Equipment -> Vehicles maintenance (lib/pg/vehicle-maintenance.ts). Covers
- * all vehicles, tracked or not. Only the odometer is returned: the location
- * Bouncie also sends is never read or kept. Also refreshes the vehicle names.
- * null when Bouncie is not connected.
+ * The same sync, with what it did in Equipment -> Vehicles (the daily mileage
+ * job and Refresh mileage, lib/pg/vehicle-maintenance.ts). null when Bouncie
+ * is not connected.
  */
-export async function bouncieOdometers(): Promise<Map<string, number> | null> {
+export async function syncFromBouncie(): Promise<{ count: number; equipment: EquipmentSyncResult } | null> {
   const access = await accessToken();
   if (!access) return null;
-  const all = await fetchAllVehicles(access);
-  await saveVehicleList(all);
-  const out = new Map<string, number>();
-  for (const vehicle of all) {
-    const imei = text(vehicle.imei);
-    const odometer = Number(vehicle.stats?.odometer);
-    if (imei && Number.isFinite(odometer) && odometer >= 0) out.set(imei, Math.round(odometer));
-  }
-  return out;
+  return saveVehicleList(await fetchAllVehicles(access));
 }
 
 /** The Bouncie vehicles to pick from (Equipment -> Vehicles link): names only. */
@@ -344,8 +341,9 @@ export async function bouncieVehicleChoices(): Promise<{ imei: string; label: st
   }));
 }
 
-async function saveVehicleList(all: BouncieVehicle[]): Promise<number> {
+async function saveVehicleList(all: BouncieVehicle[]): Promise<{ count: number; equipment: EquipmentSyncResult }> {
   const seen: string[] = [];
+  const cars: BouncieCar[] = [];
   for (const vehicle of all) {
     const imei = text(vehicle.imei);
     if (!imei) continue;
@@ -356,10 +354,24 @@ async function saveVehicleList(all: BouncieVehicle[]): Promise<number> {
       VALUES (${imei}, ${text(vehicle.vin)}, ${text(vehicle.nickName)}, ${makeModel}, TRUE, now())
       ON CONFLICT (imei) DO UPDATE SET vin = EXCLUDED.vin, nickname = EXCLUDED.nickname, make_model = EXCLUDED.make_model, in_bouncie = TRUE, synced_at = now()
     `;
+    // For Equipment -> Vehicles. Only the odometer: the location Bouncie also sends is never read.
+    const odometer = Number(vehicle.stats?.odometer);
+    const year = Number(vehicle.model?.year);
+    cars.push({
+      imei,
+      vin: text(vehicle.vin),
+      nickname: text(vehicle.nickName),
+      year: Number.isInteger(year) ? year : null,
+      make: text(vehicle.model?.make),
+      model: text(vehicle.model?.name),
+      odometer: Number.isFinite(odometer) && odometer >= 0 ? Math.round(odometer) : null,
+    });
   }
   // Gone from Bouncie: off, and nobody's vehicle any more.
   await getSql()`UPDATE bouncie_vehicles SET in_bouncie = FALSE, track_visits = FALSE, staff_id = NULL WHERE NOT (imei = ANY(${seen}::text[])) AND in_bouncie`;
-  return seen.length;
+  // Equipment -> Vehicles: create / update the matching vehicles (never throws).
+  const equipment = await syncEquipmentFromBouncie(cars);
+  return { count: seen.length, equipment };
 }
 
 type TrackedVehicle = { imei: string; staff_id: string };

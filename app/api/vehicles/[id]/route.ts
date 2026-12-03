@@ -27,6 +27,12 @@ import { parseDate, parseMileage, parsePositiveInt, parseServiceItemInput, parse
 import { DEFAULT_OIL_MILES, OIL_CHANGE, SERVICE_TYPES, isOilChangeItem, todayInCompanyTz } from "@/lib/vehicleDue";
 import { bouncieVehicleChoices } from "@/lib/pg/bouncie";
 import { checkOilPins, clearOilPin, maintenanceReady, syncBouncieMileage } from "@/lib/pg/vehicle-maintenance";
+import { bouncieGoneImeis } from "@/lib/pg/bouncie-equipment";
+
+/** Linked to a vehicle that is still in Bouncie: Bouncie fills its name, year, make, model, VIN, driver and mileage. */
+async function onBouncie(vehicle: { bouncieImei: string | null }): Promise<boolean> {
+  return Boolean(vehicle.bouncieImei) && !(await bouncieGoneImeis()).has(vehicle.bouncieImei ?? "");
+}
 import { getAdminIdentity } from "@/lib/adminSession";
 import { logActivity } from "@/lib/activityLog";
 
@@ -49,8 +55,9 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
     const id = Number((await params).id);
     const vehicle = Number.isInteger(id) ? await getVehicle(id) : null;
     if (!vehicle) return bad("Vehicle not found.", 404);
-    const [items, logs, readings] = await Promise.all([listServiceItems([id]), listServiceLogs(id), listMileageReadings(id)]);
-    return NextResponse.json({ success: true, vehicle, items, logs, readings });
+    const [items, logs, readings, gone] = await Promise.all([listServiceItems([id]), listServiceLogs(id), listMileageReadings(id), bouncieGoneImeis()]);
+    const notOnBouncie = Boolean(vehicle.bouncieImei && gone.has(vehicle.bouncieImei));
+    return NextResponse.json({ success: true, vehicle: { ...vehicle, notOnBouncie }, items, logs, readings });
   } catch (error) {
     console.error("[vehicles/[id] GET]", error);
     return bad("Could not load this vehicle.", 500);
@@ -69,13 +76,19 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     let detail = "";
 
     if (action === "update") {
-      const input = parseVehicleInput(body);
-      if (typeof input === "string") return bad(input);
+      const typed = parseVehicleInput(body);
+      if (typeof typed === "string") return bad(typed);
+      // On Bouncie: name, year, make, model, VIN and driver come from Bouncie
+      // (driver: Settings -> Bouncie). Only the plate and photo are typed here.
+      const input = (await onBouncie(vehicle))
+        ? { ...typed, name: vehicle.name, year: vehicle.year, make: vehicle.make, model: vehicle.model, vin: vehicle.vin, driverStaffId: vehicle.driverStaffId }
+        : typed;
       await updateVehicle(id, input);
       detail = `Edited ${input.name}`;
     } else if (action === "mileage") {
       const mileage = parseMileage(body.mileage);
       if (mileage === null || Number.isNaN(mileage)) return bad("Type the mileage.");
+      if (await onBouncie(vehicle)) return bad("This vehicle's mileage comes from Bouncie. Tap Refresh mileage.");
       await recordMileage({ vehicleId: id, mileage, staffId: actor?.staffId ?? null, source: "office", force: true });
       await oilPinsAfter("mileage");
       detail = `Mileage set to ${mileage}`;
@@ -142,7 +155,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       if (imei && !(await bouncieVehicleChoices()).some((choice) => choice.imei === imei && choice.inBouncie)) return bad("That Bouncie vehicle was not found.");
       await setBouncieLink(id, imei || null);
       // Its mileage right away (best effort: the daily check does it too).
-      if (imei) await syncBouncieMileage(id).catch(() => null);
+      if (imei) await syncBouncieMileage().catch(() => null);
       detail = imei ? "Linked to Bouncie" : "Unlinked from Bouncie";
     } else if (action === "retire" || action === "restore") {
       await setVehicleActive(id, action === "restore");

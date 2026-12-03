@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminIdentity } from "@/lib/adminSession";
 import { exchangeCode } from "@/lib/bouncie";
 import { bouncieReady, saveConnection, syncVehicles } from "@/lib/pg/bouncie";
+import { checkOilPins } from "@/lib/pg/vehicle-maintenance";
 
 const STATE_COOKIE = "cw_bouncie_state";
 
@@ -43,7 +44,9 @@ export async function GET(request: NextRequest) {
     return fail(request, "Bouncie did not connect. Try again.");
   }
   try {
+    // Also fills Equipment -> Vehicles from Bouncie, then the oil change papers.
     await syncVehicles();
+    await checkOilPins();
   } catch (error) {
     console.error("[bouncie callback] vehicles:", error instanceof Error ? error.message : "failed");
   }

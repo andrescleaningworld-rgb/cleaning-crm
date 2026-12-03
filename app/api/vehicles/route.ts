@@ -6,10 +6,13 @@ import { createVehicle, listLastServiceLogs, listServiceItems, listVehicles } fr
 import { parseMileage, parseVehicleInput } from "@/lib/vehicleInput";
 import { getAdminIdentity } from "@/lib/adminSession";
 import { logActivity } from "@/lib/activityLog";
+import { bouncieGoneImeis } from "@/lib/pg/bouncie-equipment";
 
 export async function GET() {
   try {
-    const vehicles = await listVehicles(true);
+    const [all, gone] = await Promise.all([listVehicles(true), bouncieGoneImeis()]);
+    // "Not on Bouncie anymore": linked to a vehicle that left the Bouncie account.
+    const vehicles = all.map((v) => ({ ...v, notOnBouncie: Boolean(v.bouncieImei && gone.has(v.bouncieImei)) }));
     const ids = vehicles.map((v) => v.id);
     const [items, lastLogs] = await Promise.all([listServiceItems(ids), listLastServiceLogs(ids)]);
     return NextResponse.json({ success: true, vehicles, items, lastLogs });

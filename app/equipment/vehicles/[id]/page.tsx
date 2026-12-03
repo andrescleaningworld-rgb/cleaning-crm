@@ -15,7 +15,7 @@ import type { Vehicle, VehicleMileageReading, VehicleServiceItem, VehicleService
 import { DEFAULT_OIL_MILES, SERVICE_TYPES, formatShortDate, isOilChangeItem, todayInCompanyTz } from "@/lib/vehicleDue";
 import { formatCrewDateTime } from "@/lib/crewDateTime";
 import { BigButton, ConfirmDialog, EquipmentPhoto, EquipmentShell, ErrorNote, PhotoUploadButton, inputClass } from "../../ui";
-import { DUE_STYLE, DueDot, OilBadge, VehicleForm, formatMiles, lastServiceText, oilDue, refreshBouncieMileage, useBouncieChoices, useStaffList, type BouncieInfo } from "../vehicleUi";
+import { DUE_STYLE, DueDot, NotOnBouncie, OilBadge, VehicleForm, onBouncie, formatMiles, lastServiceText, oilDue, refreshBouncieMileage, useBouncieChoices, useStaffList, type BouncieInfo } from "../vehicleUi";
 
 type Mode = "view" | "edit" | "log" | "mileage" | "oil";
 
@@ -162,6 +162,7 @@ export default function VehiclePage() {
           </p>
           {vehicle.vin ? <p className="text-base text-gray-500">VIN {vehicle.vin}</p> : null}
           {!vehicle.active ? <p className="rounded-xl bg-gray-200 px-3 py-1 text-lg font-bold text-gray-700">Retired</p> : null}
+          {vehicle.notOnBouncie && vehicle.active ? <NotOnBouncie /> : null}
         </div>
       </section>
 
@@ -200,8 +201,9 @@ export default function VehiclePage() {
       {vehicle.active ? (
         <>
           <BigButton icon="🔧" label="Log service" tone="primary" onClick={() => setMode("log")} className="w-full text-2xl" />
-          <div className="grid grid-cols-3 gap-3">
-            <BigButton icon="🔢" label="Update mileage" onClick={() => setMode("mileage")} />
+          {/* On Bouncie: the mileage is Bouncie's odometer (Refresh mileage above), so no Update mileage. */}
+          <div className={`grid gap-3 ${onBouncie(vehicle) ? "grid-cols-2" : "grid-cols-3"}`}>
+            {onBouncie(vehicle) ? null : <BigButton icon="🔢" label="Update mileage" onClick={() => setMode("mileage")} />}
             <BigButton icon="✏️" label="Edit" onClick={() => setMode("edit")} />
             <BigButton icon="🗑️" label="Retire" tone="red" onClick={() => setConfirm("retire")} />
           </div>
@@ -468,7 +470,7 @@ function BouncieBox({ vehicle, bouncie, onChanged }: { vehicle: Vehicle; bouncie
       setError(message);
       return;
     }
-    setNote(imei ? "Linked. The mileage now comes from Bouncie." : "Unlinked from Bouncie.");
+    setNote(imei ? "Linked. Name, driver, year, make, model, VIN and mileage now come from Bouncie." : "Unlinked from Bouncie.");
     await onChanged();
   }
 

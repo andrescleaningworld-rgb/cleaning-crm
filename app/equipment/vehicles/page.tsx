@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Vehicle, VehicleServiceItem, VehicleServiceLog } from "@/lib/vehiclesDb";
 import { AddButton } from "@/app/ui";
 import { BigButton, EquipmentPhoto, EquipmentShell, ErrorNote } from "../ui";
-import { DUE_STYLE, DueDot, OilBadge, formatMiles, lastServiceText, oilDue, refreshBouncieMileage, useStaffList } from "./vehicleUi";
+import { DUE_STYLE, DueDot, NotOnBouncie, OilBadge, formatMiles, lastServiceText, oilDue, refreshBouncieMileage, useStaffList } from "./vehicleUi";
 
 export default function VehiclesPage() {
   const staff = useStaffList();
@@ -47,7 +47,7 @@ export default function VehiclesPage() {
     void load();
   }, [load]);
 
-  const linkedCount = vehicles.filter((v) => v.active && v.bouncieImei).length;
+  const linkedCount = vehicles.filter((v) => v.active && v.bouncieImei && !v.notOnBouncie).length;
 
   async function refresh() {
     setRefreshing(true);
@@ -143,11 +143,12 @@ export default function VehiclesPage() {
                     {[
                       vehicle.plate,
                       vehicle.driverStaffId ? staffName.get(vehicle.driverStaffId) : null,
-                      `${formatMiles(vehicle.currentMileage)}${vehicle.bouncieImei ? " (Bouncie)" : ""}`,
+                      `${formatMiles(vehicle.currentMileage)}${vehicle.bouncieImei && !vehicle.notOnBouncie ? " (Bouncie)" : ""}`,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
+                  {vehicle.notOnBouncie && vehicle.active ? <NotOnBouncie /> : null}
                   {vehicle.active && statusLine ? (
                     <p className={`flex items-center gap-2 rounded-xl px-3 py-2 text-lg font-semibold ${DUE_STYLE[oil?.level ?? "gray"].row}`}>
                       {oil ? <DueDot level={oil.level} /> : null}

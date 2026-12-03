@@ -3,7 +3,7 @@
 // Never used by the equipment tablet, subs or customers.
 //
 // GET                                   ready, connected, the Bouncie vehicles to link (names only)
-// POST { action: "refresh", vehicleId? }  mileage from Bouncie now: every linked vehicle, or one
+// POST { action: "refresh", vehicleId? }  the Bouncie sync now (Equipment vehicles + mileage); vehicleId = that one's mileage back
 
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminIdentity } from "@/lib/adminSession";
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
   try {
     const vehicleId = body.vehicleId === undefined || body.vehicleId === null ? undefined : Number(body.vehicleId);
     if (vehicleId !== undefined && !Number.isInteger(vehicleId)) return refuse("Vehicle not found.", 404);
-    const result = await syncBouncieMileage(vehicleId);
+    const result = await syncBouncieMileage();
     if (result.error) return refuse(result.error);
     const mileage = vehicleId !== undefined ? ((await getVehicle(vehicleId))?.currentMileage ?? null) : null;
     return NextResponse.json({ success: true, ...result, mileage });

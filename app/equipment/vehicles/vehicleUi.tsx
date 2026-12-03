@@ -42,7 +42,12 @@ export function OilBadge({ level }: { level: DueLevel }) {
   return <span className={`inline-flex items-center rounded-full px-3 py-1 text-base font-black ${style[level]}`}>{words[level]}</span>;
 }
 
-export type BouncieChoice = { imei: string; label: string; inBouncie: boolean };
+// A linked vehicle that left the Bouncie account: kept as it is, for the office to retire.
+export function NotOnBouncie() {
+  return <p className="inline-block rounded-full bg-gray-200 px-3 py-1 text-base font-bold text-gray-800">Not on Bouncie anymore</p>;
+}
+
+export type BouncieChoice ={ imei: string; label: string; inBouncie: boolean };
 export type BouncieInfo = { ready: boolean; connected: boolean; choices: BouncieChoice[] };
 
 // The Bouncie vehicles to link to (office only; names only, never a location).
@@ -146,6 +151,9 @@ function draftFrom(vehicle: Vehicle | null): VehicleDraft {
 
 // Add (vehicle = null → POST /api/vehicles) or Edit (POST action "update").
 // Mileage is only asked when adding — after that it has its own button.
+// A vehicle on Bouncie: name, driver, year, make, model and VIN come from
+// Bouncie (driver: Settings → Bouncie), so they are shown but not typed here.
+export const onBouncie = (vehicle: Vehicle | null) => Boolean(vehicle?.bouncieImei && !vehicle.notOnBouncie);
 export function VehicleForm({
   vehicle,
   staff,
@@ -165,6 +173,7 @@ export function VehicleForm({
   const set = (field: keyof VehicleDraft) => (value: string) => setDraft((d) => ({ ...d, [field]: value }));
 
   const drivers = staff.filter((s) => s.active || s.id === draft.driverStaffId);
+  const locked = onBouncie(vehicle);
 
   async function save() {
     if (!draft.name.trim()) {
@@ -195,9 +204,14 @@ export function VehicleForm({
 
   return (
     <div className="space-y-4 rounded-3xl bg-white p-5 shadow-sm">
+      {locked ? (
+        <p className="rounded-xl bg-blue-50 px-4 py-3 text-lg font-semibold text-blue-900">
+          Name, driver, year, make, model, VIN and mileage come from Bouncie. Change the driver in Settings → Bouncie.
+        </p>
+      ) : null}
       <label className="block">
         <span className="text-lg font-bold text-gray-800">Name</span>
-        <input value={draft.name} onChange={(e) => set("name")(e.target.value)} placeholder="e.g. White van" className={inputClass} />
+        <input value={draft.name} disabled={locked} onChange={(e) => set("name")(e.target.value)} placeholder="e.g. White van" className={inputClass} />
       </label>
       <label className="block">
         <span className="text-lg font-bold text-gray-800">License plate</span>
@@ -205,7 +219,7 @@ export function VehicleForm({
       </label>
       <label className="block">
         <span className="text-lg font-bold text-gray-800">Driver</span>
-        <select value={draft.driverStaffId} onChange={(e) => set("driverStaffId")(e.target.value)} className={inputClass}>
+        <select value={draft.driverStaffId} disabled={locked} onChange={(e) => set("driverStaffId")(e.target.value)} className={inputClass}>
           <option value="">No driver</option>
           {drivers.map((s) => (
             <option key={s.id} value={s.id}>
@@ -248,20 +262,20 @@ export function VehicleForm({
           <div className="grid gap-4 sm:grid-cols-3">
             <label className="block">
               <span className="text-lg font-bold text-gray-800">Year</span>
-              <input type="number" inputMode="numeric" value={draft.year} onChange={(e) => set("year")(e.target.value)} className={inputClass} />
+              <input type="number" inputMode="numeric" value={draft.year} disabled={locked} onChange={(e) => set("year")(e.target.value)} className={inputClass} />
             </label>
             <label className="block">
               <span className="text-lg font-bold text-gray-800">Make</span>
-              <input value={draft.make} onChange={(e) => set("make")(e.target.value)} placeholder="e.g. Ford" className={inputClass} />
+              <input value={draft.make} disabled={locked} onChange={(e) => set("make")(e.target.value)} placeholder="e.g. Ford" className={inputClass} />
             </label>
             <label className="block">
               <span className="text-lg font-bold text-gray-800">Model</span>
-              <input value={draft.model} onChange={(e) => set("model")(e.target.value)} placeholder="e.g. Transit" className={inputClass} />
+              <input value={draft.model} disabled={locked} onChange={(e) => set("model")(e.target.value)} placeholder="e.g. Transit" className={inputClass} />
             </label>
           </div>
           <label className="block">
             <span className="text-lg font-bold text-gray-800">VIN</span>
-            <input value={draft.vin} onChange={(e) => set("vin")(e.target.value)} maxLength={17} className={`${inputClass} uppercase`} />
+            <input value={draft.vin} disabled={locked} onChange={(e) => set("vin")(e.target.value)} maxLength={17} className={`${inputClass} uppercase`} />
           </label>
         </div>
       ) : null}

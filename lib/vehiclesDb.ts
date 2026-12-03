@@ -20,6 +20,8 @@ export type Vehicle = {
   mileageUpdatedAt: string | null;
   /** The linked Bouncie vehicle (migration 102). Office only: never sent to the tablet. */
   bouncieImei: string | null;
+  /** Linked, but the vehicle left the Bouncie account. Set by the office API only (lib/pg/bouncie-equipment.ts). */
+  notOnBouncie?: boolean;
   active: boolean;
   createdAt: string;
 };
@@ -217,6 +219,26 @@ export async function setBouncieLink(id: number, imei: string | null): Promise<v
 
 // ─── Mileage ─────────────────────────────────────────────────────────────
 
+// A Bouncie-linked vehicle: Bouncie's odometer is the truth, so the mileage is
+// set to it, up or down. A reading is kept when the number went down, or when
+// there is no Bouncie reading from the last 12 hours (the sync runs every 15
+// minutes; this keeps the list short). true when the mileage changed.
+export async function setMileageFromBouncie(vehicleId: number, mileage: number): Promise<boolean> {
+  const sql = getSql();
+  const before = await sql`SELECT current_mileage FROM vehicles WHERE id = ${vehicleId}`;
+  const current = numOrNull(before[0]?.current_mileage);
+  if (current === mileage) return false;
+  await sql`UPDATE vehicles SET current_mileage = ${mileage}, mileage_updated_at = now(), updated_at = now() WHERE id = ${vehicleId}`;
+  const wentDown = current !== null && mileage < current;
+  const recent = await sql`
+    SELECT 1 FROM vehicle_mileage_readings WHERE vehicle_id = ${vehicleId} AND source = 'bouncie' AND created_at > now() - interval '12 hours' LIMIT 1
+  `;
+  if (wentDown || recent.length === 0) {
+    await sql`INSERT INTO vehicle_mileage_readings (vehicle_id, mileage, source) VALUES (${vehicleId}, ${mileage}, 'bouncie')`;
+  }
+  return true;
+}
+
 // Every reading is kept. The vehicle's current mileage only moves UP from a
 // tablet or service reading — a lower one is saved with flagged_lower and
 // never lowers the mileage used for service reminders. Only the office's
@@ -240,8 +262,14 @@ export async function recordMileage(input: {
         UPDATE vehicles SET current_mileage = ${input.mileage}, mileage_updated_at = now(), updated_at = now()
         WHERE id = ${input.vehicleId} RETURNING current_mileage
       `
-    : await sql`
-        UPDATE vehicles SET current_mileage = GREATEST(COALESCE(current_mileage, 0), ${input.mileage}), mileage_updated_at = now(), updated_at = now()
+    : // A Bouncie-linked vehicle's mileage is Bouncie's odometer: a tablet or
+      // service reading is kept but does not move it (to_jsonb: works before migration 102 too).
+      await sql`
+        UPDATE vehicles SET
+          current_mileage = CASE WHEN to_jsonb(vehicles)->>'bouncie_imei' IS NULL OR ${input.source}::text = 'bouncie'
+                                 THEN GREATEST(COALESCE(current_mileage, 0), ${input.mileage}) ELSE current_mileage END,
+          mileage_updated_at = CASE WHEN to_jsonb(vehicles)->>'bouncie_imei' IS NULL OR ${input.source}::text = 'bouncie' THEN now() ELSE mileage_updated_at END,
+          updated_at = now()
         WHERE id = ${input.vehicleId} RETURNING current_mileage
       `;
   return { reading: rowToReading(rows[0] as Record<string, unknown>), currentMileage: numOrNull(updated[0]?.current_mileage) };

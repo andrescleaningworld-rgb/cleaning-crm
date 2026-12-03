@@ -4,7 +4,7 @@
 //
 // GET                                              connection, radius / minimum stop, vehicles, staff (with their vehicle)
 // POST { action: "saveSettings", radiusFt, minStopMin }
-// POST { action: "syncVehicles" }                  read the vehicle list from Bouncie again
+// POST { action: "syncVehicles" }                  read the vehicle list from Bouncie again (also fills Equipment -> Vehicles)
 // POST { action: "saveDriver", staffId, imei, trackVisits }   one employee: their vehicle and Track visits
 // POST { action: "checkNow" }                      the same check the 15-minute cron runs
 // POST { action: "disconnect" }
@@ -24,6 +24,10 @@ import {
   saveDriver,
   syncVehicles,
 } from "@/lib/pg/bouncie";
+import { checkOilPins } from "@/lib/pg/vehicle-maintenance";
+
+/** After a Bouncie sync moved mileages: the oil change papers (lib/pg/vehicle-maintenance.ts). Never stops the answer. */
+const oilPinsAfterSync = () => checkOilPins().catch((error) => console.error("[bouncie] oil pins:", error instanceof Error ? error.message : "failed"));
 
 export const maxDuration = 300;
 
@@ -65,6 +69,7 @@ export async function POST(request: NextRequest) {
       }
       case "syncVehicles": {
         const count = await syncVehicles();
+        await oilPinsAfterSync();
         return NextResponse.json({ success: true, count, ...(await everything()) });
       }
       case "saveDriver": {
@@ -74,6 +79,7 @@ export async function POST(request: NextRequest) {
       }
       case "checkNow": {
         const result = await runCheck();
+        await oilPinsAfterSync();
         if (result.busy) return refuse("A check is already running. Try again in a minute.");
         if (result.error) return NextResponse.json({ success: false, error: result.error, result, ...(await everything()) });
         return NextResponse.json({ success: true, result, ...(await everything()) });

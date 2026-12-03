@@ -2,10 +2,12 @@
 // office only (owner + managers): nothing here goes to the equipment tablet,
 // a sub or a customer.
 //
-//   syncBouncieMileage()  each linked vehicle's mileage from Bouncie's odometer
-//                         (daily cron + Refresh). All linked vehicles, whether
-//                         or not Track visits is on. Only the odometer: never
-//                         a location. Mileage only goes up from Bouncie.
+//   syncBouncieMileage()  the Bouncie vehicle sync (daily cron + Refresh): fills
+//                         Equipment -> Vehicles from Bouncie, including the
+//                         mileage, which is Bouncie's odometer up or down
+//                         (lib/pg/bouncie-equipment.ts). All Bouncie vehicles,
+//                         whether or not Track visits is on. Only the
+//                         odometer: never a location.
 //   checkOilPins()        the oil change paper on the Pin Board, in Andrés's
 //                         square, when a vehicle's oil change is due within
 //                         500 mi (amber) or overdue (red). Once per oil change:
@@ -18,9 +20,9 @@ import { getSql } from "@/lib/db";
 import { OFFICE_SQUARE } from "@/lib/boardPins";
 import { listBoardManagers } from "@/lib/pg/board";
 import { pinOnce, takeDownPapers, updatePaperNotes } from "@/lib/pg/auto-pins";
-import { bouncieOdometers, bouncieReady } from "@/lib/pg/bouncie";
+import { bouncieReady, syncFromBouncie } from "@/lib/pg/bouncie";
 import { isOilChangeItem, oilStatus } from "@/lib/vehicleDue";
-import { listServiceItems, listVehicles, recordMileage } from "@/lib/vehiclesDb";
+import { listServiceItems, listVehicles } from "@/lib/vehiclesDb";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : "failed");
 
@@ -41,34 +43,29 @@ export async function maintenanceReady(): Promise<boolean> {
 }
 
 export type MileageSyncResult = {
-  /** Linked vehicles looked at. */
+  /** Equipment vehicles linked to Bouncie. */
   linked: number;
-  /** Vehicles whose mileage went up. */
+  /** Equipment vehicles made from Bouncie this time. */
+  created: number;
+  /** Vehicles whose mileage changed (up or down). */
   updated: number;
   /** "" when it worked, else why not. */
   error: string;
 };
 
-/** Reads Bouncie's odometers into every linked, in-use vehicle (or just `vehicleId`), then checks the oil change papers. */
-export async function syncBouncieMileage(vehicleId?: number): Promise<MileageSyncResult> {
-  const result: MileageSyncResult = { linked: 0, updated: 0, error: "" };
+/** The Bouncie vehicle sync (Equipment -> Vehicles from Bouncie), then the oil change papers. */
+export async function syncBouncieMileage(): Promise<MileageSyncResult> {
+  const result: MileageSyncResult = { linked: 0, created: 0, updated: 0, error: "" };
   if (!(await maintenanceReady())) return { ...result, error: "Bouncie mileage is not turned on here yet (migration 102)." };
   try {
-    const vehicles = (await listVehicles(false)).filter((v) => v.bouncieImei && (vehicleId === undefined || v.id === vehicleId));
-    result.linked = vehicles.length;
-    if (vehicles.length > 0) {
-      const odometers = (await bouncieReady()) ? await bouncieOdometers() : null;
-      if (!odometers) {
-        result.error = "Bouncie is not connected (Settings -> Bouncie).";
-      } else {
-        for (const vehicle of vehicles) {
-          const odometer = odometers.get(vehicle.bouncieImei ?? "");
-          // Only up: a lower Bouncie number is not saved (Update mileage can still correct a typo).
-          if (odometer === undefined || (vehicle.currentMileage !== null && odometer <= vehicle.currentMileage)) continue;
-          await recordMileage({ vehicleId: vehicle.id, mileage: odometer, staffId: null, source: "bouncie" });
-          result.updated += 1;
-        }
-      }
+    const synced = (await bouncieReady()) ? await syncFromBouncie() : null;
+    if (!synced) {
+      result.error = "Bouncie is not connected (Settings -> Bouncie).";
+    } else {
+      result.linked = synced.equipment.linked;
+      result.created = synced.equipment.created;
+      result.updated = synced.equipment.mileageChanged;
+      result.error = synced.equipment.error;
     }
   } catch (error) {
     result.error = errorText(error);
