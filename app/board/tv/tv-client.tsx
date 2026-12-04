@@ -8,7 +8,9 @@
 //                  so each one is as big as it can be. With 4 squares or
 //                  fewer, today's cleanings sit in a column on the right;
 //                  with 5 or more the squares get the full width.
-//   bottom strip   the company rule, in green. Always there.
+//   bottom strip   the company rule, in green. Always there. On its right,
+//                  "Visits this week": the total (Monday to today), the count
+//                  per person and the change from last week. Counts only.
 //
 // A square shows its 3 oldest / most urgent notes, then "+N more". A click on
 // a square opens all of its notes in the middle; "Today's cleanings" in the
@@ -58,6 +60,7 @@ import PizzaTracker from "@/app/components/pizza-tracker";
 import ReadyBadge from "@/app/components/ready-badge";
 import SmsCreditBanner from "@/app/components/sms-credit-banner";
 import type { SmsCredit } from "@/lib/pg/sms-credit";
+import type { VisitsWeek } from "@/lib/pg/visits-week";
 import { exitFullScreen } from "../full-screen";
 import styles from "./tv.module.css";
 
@@ -84,6 +87,8 @@ type TvData = {
   todayNotes: TvNote[];
   /** Textbelt credit after the last text: the warning across the top when low or 0. */
   smsCredit: SmsCredit | null;
+  /** "Visits this week" in the bottom strip; null = not loaded (the card stays off). */
+  visitsWeek: VisitsWeek | null;
 };
 
 const REFRESH_MS = 60_000;
@@ -530,6 +535,9 @@ function KeepAwake() {
   );
 }
 
+/** "+3", "−2" (a real minus sign) or "0". */
+const weekChange = (difference: number) => (difference > 0 ? `+${difference}` : difference < 0 ? `−${-difference}` : "0");
+
 export default function TvClient({ token, onDenied }: { token: string; onDenied?: () => void }) {
   const [data, setData] = useState<TvData | null>(null);
   const [problem, setProblem] = useState<"" | "off" | "denied">("");
@@ -570,6 +578,7 @@ export default function TvClient({ token, onDenied }: { token: string; onDenied?
         slidesPerShow: Number(body.slidesPerShow) >= 1 ? Number(body.slidesPerShow) : DEFAULT_SLIDES_PER_SHOW,
         todayNotes: body.todayNotes ?? [],
         smsCredit: body.smsCredit ?? null,
+        visitsWeek: body.visitsWeek ?? null,
       });
       setProblem("");
       setReconnecting(false);
@@ -601,6 +610,7 @@ export default function TvClient({ token, onDenied }: { token: string; onDenied?
   }, [load]);
 
   const hasData = data !== null;
+  const visitsWeek = data?.visitsWeek ?? null;
   // One unit = 1% of the picture's real height (the screen less the safe margin, and less a TV browser's
   // toolbar). On a screen narrower than a TV the width decides, so nothing runs off the sides.
   useLayoutEffect(() => {
@@ -1043,8 +1053,18 @@ export default function TvClient({ token, onDenied }: { token: string; onDenied?
         )}
 
         {/* The company rule: its own strip under the board, so it never covers a square. */}
-        <footer className={styles.rule} data-tv-rule>
+        <footer className={`${styles.rule} ${visitsWeek ? styles.ruleWithVisits : ""}`} data-tv-rule>
           <p className={styles.ruleText}>{MOTTO.en}</p>
+          {visitsWeek ? (
+            <div className={styles.visits} data-tv-visits>
+              <span className={styles.visitsNumber}>{visitsWeek.total}</span>
+              <div className={styles.visitsText}>
+                <p className={styles.visitsLabel}>Visits this week</p>
+                <p className={styles.visitsLine}>{visitsWeek.people.length > 0 ? visitsWeek.people.map((person) => `${person.name} ${person.count}`).join(" · ") : "None yet"}</p>
+                <p className={styles.visitsLine}>vs last week: {weekChange(visitsWeek.total - visitsWeek.lastWeek)}</p>
+              </div>
+            </div>
+          ) : null}
         </footer>
       </div>
       {exit}

@@ -903,6 +903,68 @@
   color: #ffffff;
 }
 
+/* With "Visits this week": the rule on the left (a little smaller, so both fit the width), the card on the right. */
+.ruleWithVisits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-column-gap: calc(var(--u) * 2);
+  padding-right: calc(var(--u) * 0.8);
+}
+
+.ruleWithVisits .ruleText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: calc(var(--u) * 4.6);
+}
+
+.visits {
+  display: flex;
+  align-items: center;
+  height: calc(var(--u) * 7.4);
+  max-width: calc(var(--u) * 50);
+  min-width: 0;
+  padding: 0 calc(var(--u) * 1.4);
+  box-sizing: border-box;
+  border-radius: calc(var(--u) * 1.2);
+  background: rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+}
+
+.visitsNumber {
+  flex: none;
+  margin-right: calc(var(--u) * 1.2);
+  font-size: calc(var(--u) * 5.6);
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.visitsText {
+  min-width: 0;
+}
+
+.visitsLabel,
+.visitsLine {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visitsLabel {
+  font-size: calc(var(--u) * 2.2);
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.visitsLine {
+  font-size: calc(var(--u) * 1.8);
+  font-weight: 700;
+  line-height: 1.15;
+}
+
 /* ---------- the one link: staff looking at TV mode from the board ---------- */
 
 /* In the screen's outer margin, under the board (the picture starts 4% in): it never covers a square. */

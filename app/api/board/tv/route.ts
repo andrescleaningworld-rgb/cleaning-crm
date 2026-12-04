@@ -8,7 +8,9 @@
 // The slideshow is the photos staff gave the "Show on TV" star, with the
 // account name under each, mixed with the pictures copied from the office's
 // Google Drive folder (no caption; lib/pg/tv-slideshow.ts); "today" is the day's birthdays, anniversaries,
-// holidays and company events (first names and titles only).
+// holidays and company events (first names and titles only). "Visits this
+// week" is counts only: the total, first names with their count, and last
+// week's total (lib/pg/visits-week.ts); never a place or a vehicle position.
 
 import { filesJson } from "@/lib/files";
 import { createHash } from "node:crypto";
@@ -23,6 +25,7 @@ import { flowsReady, syncAutoSteps } from "@/lib/pg/account-flow";
 import { eventLine } from "@/lib/officeEvents";
 import { listOfficeEvents, tvSlides, type TvSlide } from "@/lib/pg/office-events";
 import { driveSlideUrls, getTvSlideshowSettings } from "@/lib/pg/tv-slideshow";
+import { visitsThisWeek } from "@/lib/pg/visits-week";
 
 const noStore = { headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } };
 
@@ -91,7 +94,7 @@ export async function GET(request: NextRequest) {
     if (await flowsReady().catch(() => false)) await syncAutoSteps().catch((error) => console.error("[board tv] account flows:", error instanceof Error ? error.message : error));
     const today = officeDay();
     const settings = await getBoardSettings();
-    const [managers, lists, calendar, starred, drive, slideshow, events] = await Promise.all([
+    const [managers, lists, calendar, starred, drive, slideshow, events, visitsWeek] = await Promise.all([
       listBoardManagers(),
       listPapers(settings.doneDays),
       listCleanings(today, today),
@@ -100,6 +103,11 @@ export async function GET(request: NextRequest) {
       driveSlideUrls(),
       getTvSlideshowSettings().catch(() => null),
       listOfficeEvents(today, today).catch(() => []),
+      // Counts only; a failure leaves the card off, never the board.
+      visitsThisWeek(today).catch((error) => {
+        console.error("[board tv] visits this week:", error instanceof Error ? error.message : error);
+        return null;
+      }),
     ]);
     const slides = mixed([...starred, ...drive.map((url) => ({ url, caption: "" }))], today);
     const squares = new Set(managers.map((manager) => manager.id));
@@ -127,6 +135,7 @@ export async function GET(request: NextRequest) {
         todayNotes: events.map((event) => ({ kind: event.kind, text: eventLine(event) })),
         // Textbelt credit low or 0: the warning across the top of the TV.
         smsCredit: await smsCredit(),
+        visitsWeek,
       },
       noStore
     );

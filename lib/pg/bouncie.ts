@@ -794,6 +794,18 @@ export type LiveVehicle = {
   updatedAt: string;
   /** The nearest account within the visit radius, if any. */
   nearAccount: { id: string; name: string; feet: number } | null;
+  /**
+   * Parked within the visit radius of nearAccount, and that place is not an
+   * ignored place (office radius, never-detect accounts: bouncie-ignore.ts).
+   * The Map shows it as "on site".
+   */
+  onSite: boolean;
+  /**
+   * When it got there, from stored times only: the open stop at that account,
+   * else the last trip end if that trip ended within the visit radius of where
+   * the vehicle is now. "" = not known.
+   */
+  onSiteSince: string;
 };
 
 export type LiveResult = { connected: boolean; vehicles: LiveVehicle[]; checkedAt: string; error: string };
@@ -867,6 +879,8 @@ async function readLive(): Promise<LiveResult> {
       const names = (await getSql()`SELECT btrim(account_name) AS name FROM accounts WHERE id = ${near.id}`) as { name: string }[];
       nearAccount = { id: near.id, name: names[0]?.name || "Account", feet: Math.round(near.feet) };
     }
+    const onSite = !driving && near !== null && !(await isIgnoredStop(near.id, { lat, lon }).catch(() => false));
+    const onSiteSince = onSite && near ? await arrivedAt(row.imei, near.id, { lat, lon }, settings.radiusFt) : "";
     vehicles.push({
       imei: row.imei,
       driver: row.driver,
@@ -880,7 +894,37 @@ async function readLive(): Promise<LiveResult> {
       parkedSince,
       updatedAt: when(live.stats?.lastUpdated)?.toISOString() ?? "",
       nearAccount,
+      onSite,
+      onSiteSince,
     });
   }
   return { connected: true, vehicles, checkedAt, error: "" };
+}
+
+/**
+ * When a parked vehicle got to this account, from stored times (never a stored
+ * position): its open stop there, else its last trip end if that trip ended
+ * within the visit radius of where it is now. Either only if no trip started
+ * after it. "" = not known (the check has not brought the trip in yet).
+ */
+async function arrivedAt(imei: string, accountId: string, now: Point, radiusFt: number): Promise<string> {
+  const rows = (await getSql()`
+    SELECT
+      (SELECT max(s.arrived_at) FROM bouncie_stops s WHERE s.imei = ${imei} AND s.account_id = ${accountId} AND s.departed_at IS NULL) AS stop_at,
+      t.ended_at, t.end_lat, t.end_lon,
+      (SELECT max(started_at) FROM bouncie_trips WHERE imei = ${imei}) AS started
+    FROM (SELECT 1) one
+    LEFT JOIN LATERAL (
+      SELECT ended_at, end_lat, end_lon FROM bouncie_trips WHERE imei = ${imei} AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1
+    ) t ON TRUE
+  `) as { stop_at: string | Date | null; ended_at: string | Date | null; end_lat: number | null; end_lon: number | null; started: string | Date | null }[];
+  const row = rows[0];
+  if (!row) return "";
+  const started = row.started ? new Date(row.started) : null;
+  const fresh = (at: Date) => !started || at >= started;
+  if (row.stop_at && fresh(new Date(row.stop_at))) return new Date(row.stop_at).toISOString();
+  if (row.ended_at && row.end_lat !== null && row.end_lon !== null && fresh(new Date(row.ended_at))) {
+    if (feetBetween(now, { lat: Number(row.end_lat), lon: Number(row.end_lon) }) <= radiusFt) return new Date(row.ended_at).toISOString();
+  }
+  return "";
 }

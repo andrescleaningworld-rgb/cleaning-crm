@@ -13,7 +13,7 @@ import { useManagerNames } from "../components/manager-options";
 import { easternTodayIso, LastVisitedField, matchesLastVisited, useLastVisits, type LastVisitedFilter } from "../components/last-visited";
 import { BigButton, Card, EmptyState, ErrorBox, Screen, SearchBar, SelectField, Sheet, StatusPill } from "@/app/ui";
 // Company vehicles (Bouncie, Track visits on): live car tags, staff only.
-import { VehicleMarkers, clockText, useLiveVehicles } from "./vehicle-layer";
+import { VehicleMarkers, clockText, onSiteVehicles, useLiveVehicles, useOnSitePinIcon } from "./vehicle-layer";
 
 const MapContainer = dynamic(
   () => import("react-leaflet").then((module) => module.MapContainer),
@@ -342,6 +342,10 @@ export default function MapPage() {
   // Company vehicles on the map (Filter -> Vehicles). On by default; refreshed every 60 s.
   const [showVehicles, setShowVehicles] = useState(true);
   const live = useLiveVehicles(showVehicles);
+  // Vehicles parked at an account: their account pins get a green ring.
+  const onSitePinIcon = useOnSitePinIcon();
+  const onSiteNow = showVehicles ? onSiteVehicles(live.vehicles) : [];
+  const onSiteAccountIds = new Set(onSiteNow.map((vehicle) => vehicle.nearAccount?.id ?? ""));
 
   const [currentLocation, setCurrentLocation] = useState("");
   const [currentCoords, setCurrentCoords] = useState<CurrentCoords | null>(null);
@@ -787,7 +791,7 @@ export default function MapPage() {
   return (
     <Screen
       title="Account Map"
-      subtitle="Blue pins are accounts. Orange pin is selected. Green pin is your location. Dark tags with a name are company vehicles."
+      subtitle="Blue pins are accounts. Orange pin is selected. Green pin is your location. Dark tags with a name are company vehicles; a green tag means parked at an account, and that pin gets a green ring."
       backHref="/accounts"
       action={<BigButton onClick={handleUseMyLocation}>Use my location (load all pins near me)</BigButton>}
     >
@@ -835,7 +839,7 @@ export default function MapPage() {
               ? live.error
               : !live.connected
                 ? "Vehicles: Bouncie is not connected (Settings → Bouncie)."
-                : `${live.vehicles.length} vehicle${live.vehicles.length === 1 ? "" : "s"} on the map${live.checkedAt ? ` · updated ${clockText(live.checkedAt)}` : ""} (every minute). Only people with Track visits on show.`}
+                : `${live.vehicles.length} vehicle${live.vehicles.length === 1 ? "" : "s"} on the map · ${onSiteNow.length} on site now${live.checkedAt ? ` · updated ${clockText(live.checkedAt)}` : ""} (every minute). Only people with Track visits on show.`}
           </p>
         ) : null}
         {!isLoading && geocodingProgress !== null ? (
@@ -917,10 +921,11 @@ export default function MapPage() {
                     </Marker>
                   ) : null}
 
-                  {showVehicles ? <VehicleMarkers vehicles={live.vehicles} /> : null}
+                  {showVehicles ? <VehicleMarkers vehicles={live.vehicles} checkedAt={live.checkedAt} /> : null}
 
                   {visibleAccountsWithPins.map((account) => {
                     const isSelected = selectedAccount?.id === account.id;
+                    const onSite = !isSelected && onSitePinIcon !== null && onSiteAccountIds.has(account.id);
 
                     if (
                       account.latitude === null ||
@@ -933,7 +938,8 @@ export default function MapPage() {
                       <Marker
                         key={`${account.id}-${account.fullAddress}`}
                         position={[account.latitude, account.longitude]}
-                        icon={isSelected ? selectedPinIcon : accountPinIcon}
+                        icon={isSelected ? selectedPinIcon : onSite && onSitePinIcon ? onSitePinIcon : accountPinIcon}
+                        zIndexOffset={onSite ? 500 : 0}
                         eventHandlers={{
                           click: () => setSelectedAccountId(account.id),
                         }}
