@@ -68,6 +68,16 @@ async function noteCredit(quota: number | undefined): Promise<void> {
   }
 }
 
+/** One row in the text log (migration 106, lib/pg/sms-sends.ts): last 4 digits, feature, result. Never throws. */
+async function logSend(phone: string, feature: string, result: { success: boolean; textId?: string | number; quotaRemaining?: number; error?: string }): Promise<void> {
+  try {
+    const { recordSmsSend } = await import("@/lib/pg/sms-sends");
+    await recordSmsSend({ phone, feature, ...result });
+  } catch (error) {
+    console.error("[sms] text log not written:", error instanceof Error ? error.message : error);
+  }
+}
+
 const SMS_NO_LINK_LINE = {
   staff: "Open the Cleaning World app to see it.",
   // Subcontractors use the sub portal, not the staff pages.
@@ -159,6 +169,7 @@ export async function sendSms(
       // failing, so that banner had no way to ever fire despite the account
       // being fully depleted.
       await noteCredit(data.quotaRemaining);
+      await logSend(phone, routeContext, { success: false, quotaRemaining: data.quotaRemaining, error: safeError });
       return { success: false, quotaRemaining: data.quotaRemaining, error: safeError };
     }
 
@@ -169,11 +180,13 @@ export async function sendSms(
       console.warn(`[sms] quota low: ${data.quotaRemaining} remaining`);
     }
     await noteCredit(data.quotaRemaining);
+    await logSend(phone, routeContext, { success: true, quotaRemaining: data.quotaRemaining, textId: data.textId });
 
     return { success: true, quotaRemaining: data.quotaRemaining, textId: data.textId };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[sms] threw (${routeContext}) to ***${last4}:`, redactUrls(message));
+    await logSend(phone, routeContext, { success: false, error: `Could not reach Textbelt: ${redactUrls(message)}` });
     return { success: false, error: `Could not reach Textbelt: ${redactUrls(message)}` };
   }
 }
