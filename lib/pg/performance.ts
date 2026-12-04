@@ -5,6 +5,7 @@
 
 import { getSql } from "@/lib/db";
 import { accountLive, HIDDEN_ACCOUNT_IDS } from "@/lib/pg/account-live";
+import { COUNTED_VISIT } from "@/lib/pg/visit-counted";
 import { buildSubcontractorPerformanceMap, type SubcontractorPerformance } from "@/lib/googleSheets";
 import { complaintEventsReady } from "@/lib/pg/complaint-events";
 
@@ -35,7 +36,7 @@ export async function getSubcontractorPerformanceMap(): Promise<Map<string, Subc
     sql.query(
       `SELECT visit_id, account_id_raw, account_name, visit_date_raw, visit_type, completed_by, condition_raw, follow_up_needed,
               follow_up_date_old_raw, notes, created_at_raw, updated_at_raw, follow_up_date_raw
-       FROM visits WHERE account_ref IS NULL OR account_ref NOT IN ${HIDDEN_ACCOUNT_IDS} ORDER BY sheet_row`
+       FROM visits WHERE (account_ref IS NULL OR account_ref NOT IN ${HIDDEN_ACCOUNT_IDS}) AND ${COUNTED_VISIT()} ORDER BY sheet_row`
     ),
     // Fast fix bonus: when the sub was first told (else when it was filed), and
     // when it was first marked fixed with proof (complaint_events, migration 075).

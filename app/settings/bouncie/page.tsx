@@ -182,7 +182,7 @@ export default function BouncieSettingsPage() {
               }}
             >
               <Field label="Radius (feet)" hint="A vehicle that parks this close to an account counts as at that account. 500 ft is about a city block." inputMode="numeric" value={radius} disabled={busy !== ""} onChange={(event) => setRadius(event.target.value.replace(/\D/g, ""))} />
-              <Field label="Minimum stop (minutes)" hint="Shorter stops never become visits." inputMode="numeric" value={minutes} disabled={busy !== ""} onChange={(event) => setMinutes(event.target.value.replace(/\D/g, ""))} />
+              <Field label="Minimum stop time (minutes)" hint="Default 5. A vehicle has to stay at least this long (or still be there this long after arriving). Shorter stops are drive-bys: hidden from Visits' vehicle stops to review, never deleted. Raising it hides shorter stops already found, too." inputMode="numeric" value={minutes} disabled={busy !== ""} onChange={(event) => setMinutes(event.target.value.replace(/\D/g, ""))} />
               <div>
                 <BigButton type="submit" busy={busy === "rules"} busyLabel="Saving…" disabled={busy !== ""}>
                   Save rules

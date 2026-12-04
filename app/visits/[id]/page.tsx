@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { withReturnTo } from "@/lib/returnTo";
 import { PinButton, usePinInfo } from "../../components/pin-to-board";
 import AccountLink from "../../components/AccountLink";
 import { parseISO } from "@/lib/dateUtils";
 import { fetchWithTimeout } from "@/lib/fetchWithTimeout";
-import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, Sheet, SkeletonList, StatusPill, TextAreaField } from "@/app/ui";
+import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, Sheet, showToast, SkeletonList, StatusPill, TextAreaField } from "@/app/ui";
 import { DraftNotice, useFormDraft } from "@/app/components/form-draft";
 import { useVisitTypes } from "@/app/components/use-visit-types";
 
@@ -50,6 +52,8 @@ type VisitApiResponse = {
   visit?: Visit;
   editHistory?: EditLogEntry[];
   bouncie?: BouncieTimes | null;
+  /** Migration 104: 'pending' = an auto visit waiting for review; it counts nowhere until Fill in details. */
+  reviewStatus?: string;
 };
 
 // Raw shape returned by GET /api/accounts — only the fields this page reads.
@@ -164,6 +168,13 @@ export default function VisitDetailPage() {
   const [visit, setVisit] = useState<Visit | null>(null);
   const [editHistory, setEditHistory] = useState<EditLogEntry[]>([]);
   const [bouncie, setBouncie] = useState<BouncieTimes | null>(null);
+  const [reviewStatus, setReviewStatus] = useState("");
+  // "Not a visit" on an auto visit waiting for review (the same as on Visits -> Vehicle stops to review).
+  const router = useRouter();
+  const [dismissOpen, setDismissOpen] = useState(false);
+  const [dismissReason, setDismissReason] = useState("");
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -205,6 +216,7 @@ export default function VisitDetailPage() {
       setVisit(data.visit);
       setEditHistory(data.editHistory || []);
       setBouncie(data.bouncie ?? null);
+      setReviewStatus(data.reviewStatus ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load this visit.");
     } finally {
@@ -301,6 +313,35 @@ export default function VisitDetailPage() {
     }
   }
 
+  async function confirmDismiss() {
+    setDismissing(true);
+    setDismissError("");
+    try {
+      const response = await fetchWithTimeout("/api/visits/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ action: "dismiss", visitIds: [visitId], reason: dismissReason }),
+      });
+      const data = (await response.json()) as { success?: boolean; error?: string; deleted?: number; kept?: number };
+      if (!response.ok || !data.success) throw new Error(data.error || "That did not work.");
+      if (!data.deleted && !data.kept) throw new Error("This vehicle stop was already reviewed by someone else. Refresh to see it now.");
+      setDismissOpen(false);
+      if (data.deleted) {
+        // No notes: the auto visit is gone. Back to the stops still waiting.
+        showToast("Marked not a visit.");
+        router.push("/visits?source=review");
+        return;
+      }
+      showToast("Marked not a visit. The visit had notes, so it is kept but not counted.");
+      await loadVisit();
+    } catch (err) {
+      setDismissError(err instanceof Error ? err.message : "That did not work.");
+    } finally {
+      setDismissing(false);
+    }
+  }
+
   if (loading) {
     return (
       <Screen title="Visit" backHref="/visits">
@@ -331,8 +372,21 @@ export default function VisitDetailPage() {
 
   const latestEdit = editHistory[0];
   // Made by Bouncie: it needs info until a manager adds notes.
-  const autoVisit = bouncie?.source === "bouncie";
-  const needsInfo = autoVisit && !clean(visit.notes);
+  const autoVisit = bouncie?.source === "bouncie" || reviewStatus === "pending" || reviewStatus === "dismissed";
+  // Waiting for review (migration 104): counts nowhere until Fill in details; or Not a visit.
+  const waiting = reviewStatus === "pending";
+  const dismissed = reviewStatus === "dismissed";
+  const needsInfo = autoVisit && !waiting && !dismissed && !clean(visit.notes);
+  const fillInHref = withReturnTo(
+    `/visits/new?${new URLSearchParams({
+      review: visitId,
+      accountId: clean(linkedAccount?.id) || clean(linkedAccount?.accountId),
+      account: clean(visit.accountName),
+      date: clean(visit.date),
+      manager: clean(visit.completedBy),
+    }).toString()}`,
+    "/visits?source=review"
+  );
 
   return (
     <Screen
@@ -349,7 +403,33 @@ export default function VisitDetailPage() {
         />
       }
     >
-      {autoVisit ? (
+      {waiting ? (
+        <Card title="🚗 Vehicle stop to review" right={<StatusPill kind="needs-you">Not counted yet</StatusPill>}>
+          <p className="ui-card-text">
+            Logged by itself when {clean(visit.completedBy) || "the driver"}&apos;s vehicle stayed here. It does not count as a visit until someone fills in
+            the details. If it was not a visit (gas, lunch, passing by), tap Not a visit.
+          </p>
+          <div className="ui-actions-row" style={{ marginTop: 12 }}>
+            <Link href={fillInHref} className="ui-btn ui-nowrap" style={{ background: "#16a34a", color: "#ffffff", borderColor: "#16a34a" }}>
+              Fill in details
+            </Link>
+            <BigButton
+              kind="second"
+              onClick={() => {
+                setDismissReason("");
+                setDismissError("");
+                setDismissOpen(true);
+              }}
+            >
+              Not a visit
+            </BigButton>
+          </div>
+        </Card>
+      ) : dismissed ? (
+        <Card title="🚗 Marked not a visit" right={<StatusPill kind="off">Not counted</StatusPill>}>
+          <p className="ui-card-text">Someone marked this vehicle stop not a visit. It is kept because it has notes, but it does not count anywhere.</p>
+        </Card>
+      ) : autoVisit ? (
         <Card title="Auto (Bouncie)" right={needsInfo ? <StatusPill kind="needs-you">Needs info</StatusPill> : <StatusPill kind="done">Info added</StatusPill>}>
           <p className="ui-card-text">
             Logged by itself when {clean(visit.completedBy) || "the driver"}&apos;s vehicle parked here.
@@ -515,6 +595,29 @@ export default function VisitDetailPage() {
             {saveError ? <ErrorBox title="The changes were not saved." text={saveError} /> : null}
           </>
         ) : null}
+      </Sheet>
+
+      <Sheet
+        open={dismissOpen}
+        title="Not a visit?"
+        text="Gas, lunch, passing by. The stop never counts as a visit. If this auto visit has notes, it is kept (not counted); with no notes, it is removed."
+        onClose={() => setDismissOpen(false)}
+        busy={dismissing}
+        actions={
+          <BigButton busy={dismissing} busyLabel="Saving…" onClick={() => void confirmDismiss()}>
+            Mark not a visit
+          </BigButton>
+        }
+      >
+        <div className="ui-chips" role="group" aria-label="Quick reason" style={{ flexWrap: "wrap" }}>
+          {["Gas", "Lunch", "Passing by"].map((reason) => (
+            <button key={reason} type="button" className="ui-chip" aria-pressed={dismissReason === reason} onClick={() => setDismissReason(dismissReason === reason ? "" : reason)}>
+              {reason}
+            </button>
+          ))}
+        </div>
+        <Field label="Reason" optional value={dismissReason} onChange={(e) => setDismissReason(e.target.value)} placeholder="Gas, lunch, passing by…" />
+        {dismissError ? <ErrorBox title="That did not work." text={dismissError} /> : null}
       </Sheet>
     </Screen>
   );

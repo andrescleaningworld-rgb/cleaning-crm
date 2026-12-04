@@ -10,6 +10,7 @@
 
 import { getSql } from "@/lib/db";
 import { HIDDEN_ACCOUNT_IDS } from "@/lib/pg/account-live";
+import { COUNTED_VISIT } from "@/lib/pg/visit-counted";
 import { takeDownOkPinsAfterVisit } from "@/lib/pg/checkin-follow-up";
 import { ACTIVE as ACTIVE_ACCOUNT } from "@/lib/pg/no-schedule";
 import { dateOrNull, toISO } from "@/lib/dateUtils";
@@ -34,9 +35,14 @@ type VisitRow = {
 const VISIT_COLUMNS =
   "visit_id, account_id_raw, account_name, visit_date_raw, visit_type, completed_by, condition_raw, follow_up_needed, notes, created_at_raw, updated_at_raw, follow_up_date_raw, sheet_row";
 
-async function allVisitRows(): Promise<VisitRow[]> {
+/** Every visit that counts, in sheet order. `withUnreviewed`: auto visits waiting for review too (one visit's own page). */
+async function allVisitRows(withUnreviewed = false): Promise<VisitRow[]> {
   const sql = getSql();
-  return (await sql.query(`SELECT ${VISIT_COLUMNS} FROM visits WHERE account_ref IS NULL OR account_ref NOT IN ${HIDDEN_ACCOUNT_IDS} ORDER BY sheet_row`)) as VisitRow[];
+  return (await sql.query(
+    `SELECT ${VISIT_COLUMNS} FROM visits
+     WHERE (account_ref IS NULL OR account_ref NOT IN ${HIDDEN_ACCOUNT_IDS}) ${withUnreviewed ? "" : `AND ${COUNTED_VISIT()}`}
+     ORDER BY sheet_row`
+  )) as VisitRow[];
 }
 
 /* ---------- the visit's sub and who did it (migration 086) ---------- */
@@ -142,9 +148,10 @@ function rowToManagerVisit(r: VisitRow): ManagerVisit {
 }
 
 // The Sheets version only looks at rows that have an Account ID (column B,
-// which the sheet fills whenever the row has an account name).
+// which the sheet fills whenever the row has an account name). An auto visit
+// waiting for review still opens on its own page.
 async function findVisitRow(targetId: string): Promise<VisitRow | null> {
-  const rows = (await allVisitRows()).filter((r) => r.account_id_raw.trim());
+  const rows = (await allVisitRows(true)).filter((r) => r.account_id_raw.trim());
   return rows.find((r) => r.visit_id.trim() === targetId) ?? null;
 }
 
@@ -377,6 +384,8 @@ export type AddVisitInput = {
   followUpNeeded: string;
   followUpDate: string;
   notes: string;
+  /** A Bouncie auto visit (waits for review): a check-in's OK paper stays up until someone confirms it. */
+  awaitingReview?: boolean;
 };
 
 // Replaces the Apps Script addVisit action. Its source is not in the repo.
@@ -440,9 +449,12 @@ export async function addVisit(data: AddVisitInput): Promise<{ id: string }> {
   )) as { visit_id: string; account_ref: string | null }[];
   const visitId = rows[0].visit_id;
   // A check-in's "OK: visit within 5 business days" paper comes down. A failure here never undoes the visit.
-  await takeDownOkPinsAfterVisit(rows[0].account_ref, toDay(data.visitDate)).catch((error) => {
-    console.error("[visits] check-in paper not cleared:", error instanceof Error ? error.message : error);
-  });
+  // Not for an auto visit waiting for review: confirmVehicleVisit (lib/pg/visit-review.ts) does it then.
+  if (!data.awaitingReview) {
+    await takeDownOkPinsAfterVisit(rows[0].account_ref, toDay(data.visitDate)).catch((error) => {
+      console.error("[visits] check-in paper not cleared:", error instanceof Error ? error.message : error);
+    });
+  }
   // Migration 086: the account's sub now (kept even if the account changes subs
   // later) and who did it by Staff ID. A failure here never undoes the visit.
   if (await visitSubColumnsReady()) {
@@ -470,7 +482,7 @@ export async function addVisit(data: AddVisitInput): Promise<{ id: string }> {
  * Accounts list's "Last visited" filter, its sort and its Print column).
  * A visit counts by its account link, or, when it has none, by an exact
  * account name that only one account has. Visits dated after today (Eastern) are not counted.
- * Accounts with no visit are not in the map.
+ * Accounts with no visit are not in the map. Auto visits waiting for review do not count (COUNTED_VISIT).
  * `range` (Visits -> "Not visited"): only visits from `from` to `to` count.
  */
 export async function lastVisitByAccount(range: { from?: string; to?: string } = {}): Promise<Record<string, string>> {
@@ -478,7 +490,7 @@ export async function lastVisitByAccount(range: { from?: string; to?: string } =
   const isoDay = (value?: string) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null);
   const from = isoDay(range.from);
   const to = isoDay(range.to);
-  const inRange = `AND ($1::date IS NULL OR v.visit_date >= $1::date) AND ($2::date IS NULL OR v.visit_date <= $2::date)`;
+  const inRange = `AND ($1::date IS NULL OR v.visit_date >= $1::date) AND ($2::date IS NULL OR v.visit_date <= $2::date) AND ${COUNTED_VISIT("v")}`;
   const rows = (await sql.query(
     `WITH today AS (SELECT (now() AT TIME ZONE 'America/New_York')::date AS d),
      linked AS (

@@ -20,9 +20,13 @@
 //      day (Eastern) is joined; otherwise a new one is made (visit type
 //      "Auto (Bouncie)", visits.source = 'bouncie'). Arrival, departure and
 //      time on site come from its stops.
+//   5. A visit made here waits for a person (migration 104, review_status
+//      'pending'): it counts nowhere until someone confirms it on Visits ->
+//      "Vehicle stops to review" (lib/pg/visit-review.ts).
 
 import { getSql } from "@/lib/db";
 import { addVisit } from "@/lib/pg/visits";
+import { visitReviewReady } from "@/lib/pg/visit-review";
 import { pushBouncieDriversToEquipment, syncEquipmentFromBouncie, type BouncieCar, type EquipmentSyncResult } from "@/lib/pg/bouncie-equipment";
 import {
   BouncieApiError,
@@ -570,6 +574,8 @@ async function visitForStop(stop: StopRow): Promise<{ visitId: string; made: boo
   const existing = (await sql.query(
     `SELECT visit_id FROM visits
      WHERE account_ref = $1::text AND visit_date = $2::date
+       -- Never a visit someone marked "Not a visit" (migration 104).
+       AND COALESCE(to_jsonb(visits)->>'review_status', '') <> 'dismissed'
        AND (completed_by_staff_id = $3::text OR ($4::text <> '' AND ${nameKey("completed_by")} = ${nameKey("$4::text")}))
      ORDER BY (source = 'bouncie') DESC, sheet_row
      LIMIT 1`,
@@ -587,8 +593,11 @@ async function visitForStop(stop: StopRow): Promise<{ visitId: string; made: boo
     followUpNeeded: "",
     followUpDate: "",
     notes: "",
+    awaitingReview: true,
   });
-  await sql.query(`UPDATE visits SET source = 'bouncie', completed_by_staff_id = COALESCE($2::text, completed_by_staff_id) WHERE visit_id = $1::text`, [id, stop.staff_id]);
+  // Waits for a person (migration 104): counts nowhere until "Fill in details" on Visits (lib/pg/visit-review.ts).
+  const review = (await visitReviewReady()) ? ", review_status = 'pending'" : "";
+  await sql.query(`UPDATE visits SET source = 'bouncie'${review}, completed_by_staff_id = COALESCE($2::text, completed_by_staff_id) WHERE visit_id = $1::text`, [id, stop.staff_id]);
   return { visitId: id, made: true };
 }
 

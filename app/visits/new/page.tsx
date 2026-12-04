@@ -58,17 +58,24 @@ function NewVisitPageContent() {
   const accountIdFromUrl = clean(searchParams.get("accountId"));
   // Opened from an account's page or Visits -> "Not visited": back there after Save.
   const returnTo = safeReturnTo(searchParams.get("returnTo"));
+  // "Fill in details" on a vehicle stop (Visits -> Vehicle stops to review): the
+  // same form, filled in from the stop; Save fills in that auto visit, no new one.
+  const reviewVisitId = clean(searchParams.get("review"));
+  const dateParam = clean(searchParams.get("date"));
+  const dateFromUrl = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : "";
+  const driverFromUrl = reviewVisitId ? clean(searchParams.get("manager")) : "";
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
 
-  const [date, setDate] = useState(todayDate());
+  const [date, setDate] = useState(dateFromUrl || todayDate());
   const [accountName, setAccountName] = useState(accountFromUrl);
   // The picked account's ID: the visit links to the account page.
   const [accountId, setAccountId] = useState(accountIdFromUrl);
   // What is typed on the account ("Andres", "Greg , Andres") starts it; the
   // dropdown shows the listed manager it stands for, and that is what is saved.
-  const [rawManager, setManager] = useState("");
+  // From a vehicle stop: who was driving; the account's manager never replaces it.
+  const [rawManager, setManager] = useState(driverFromUrl);
   const managerList = useManagerNames();
   const manager = managerList.names.includes(rawManager) ? rawManager : pickManager(rawManager, managerList.names) || rawManager;
   const [subcontractor, setSubcontractor] = useState("");
@@ -89,7 +96,7 @@ function NewVisitPageContent() {
   const [error, setError] = useState("");
   // Unsaved typing is kept on this computer until Save (app/components/form-draft.tsx).
   const draft = useFormDraft(
-    `new-visit:${accountIdFromUrl || accountFromUrl}`,
+    reviewVisitId ? `review-visit:${reviewVisitId}` : `new-visit:${accountIdFromUrl || accountFromUrl}`,
     { date, accountName, accountId, rawManager, subcontractor, visitType, condition, followUpNeeded, followUpDate, notes, pinPicked },
     {
       ready: !loadingAccounts,
@@ -152,7 +159,7 @@ function NewVisitPageContent() {
           if (matchingAccount) {
             setAccountName(clean(matchingAccount.accountName));
             setAccountId(clean(matchingAccount.accountId) || clean(matchingAccount.id));
-            setManager(clean(matchingAccount.manager));
+            if (!reviewVisitId) setManager(clean(matchingAccount.manager));
             setSubcontractor(clean(matchingAccount.subcontractor));
           }
         }
@@ -166,7 +173,7 @@ function NewVisitPageContent() {
     }
 
     loadAccounts();
-  }, [accountFromUrl, accountIdFromUrl]);
+  }, [accountFromUrl, accountIdFromUrl, reviewVisitId]);
 
   const selectedAccount = useMemo(() => {
     return (
@@ -178,9 +185,9 @@ function NewVisitPageContent() {
   useEffect(() => {
     if (!selectedAccount) return;
 
-    setManager(clean(selectedAccount.manager));
+    if (!reviewVisitId) setManager(clean(selectedAccount.manager));
     setSubcontractor(clean(selectedAccount.subcontractor));
-  }, [selectedAccount]);
+  }, [selectedAccount, reviewVisitId]);
 
   async function handleSubmit(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -215,6 +222,7 @@ function NewVisitPageContent() {
           notes,
           followUpNeeded,
           followUpDate,
+          ...(reviewVisitId ? { reviewVisitId } : {}),
         }),
       });
 
@@ -249,8 +257,12 @@ function NewVisitPageContent() {
 
   return (
     <Screen
-      title="Add visit"
-      subtitle="Save an account visit, condition score, notes, and follow-up information."
+      title={reviewVisitId ? "Fill in details" : "Add visit"}
+      subtitle={
+        reviewVisitId
+          ? "🚗 From a vehicle stop. Check the account, date and who visited, then add the visit details."
+          : "Save an account visit, condition score, notes, and follow-up information."
+      }
       backHref={returnTo || "/visits"}
       action={
         <BigButton busy={saving} busyLabel="Saving…" onClick={() => void handleSubmit()}>

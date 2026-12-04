@@ -4,6 +4,7 @@ import { addVisit, getVisitsAppsScriptShape, visitsOnPostgres } from "@/lib/data
 import { getAdminIdentity } from "@/lib/adminSession";
 import { lastVisitByAccount, visitFilterLists } from "@/lib/pg/visits";
 import { visitTimesById } from "@/lib/pg/bouncie";
+import { confirmVehicleVisit } from "@/lib/pg/visit-review";
 
 const SCRIPT_URL = process.env.GOOGLE_SCRIPT_URL;
 
@@ -36,6 +37,8 @@ type VisitRequestBody = {
   followUpNeeded?: string;
   followUpDate?: string;
   notes?: string;
+  /** "Fill in details" on a vehicle stop: fill in THIS auto visit instead of adding one (lib/pg/visit-review.ts). */
+  reviewVisitId?: string;
 };
 
 function clean(value: unknown): string {
@@ -82,6 +85,8 @@ export async function GET(request: NextRequest) {
           ...visit,
           employee: visit.completedBy,
           source: t?.source === "bouncie" ? "Auto" : "Manual",
+          // Linked to a Bouncie stop (made by one, or a stop joined it): the 🚗 "From vehicle" tag.
+          fromVehicle: Boolean(t),
           arrivedAt: t?.arrivedAt ?? "",
           departedAt: t?.departedAt ?? "",
           minutesOnSite: t?.minutesOnSite ?? null,
@@ -187,7 +192,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     if (!visitsOnPostgres() && !SCRIPT_URL) {
       return NextResponse.json(
@@ -227,6 +232,30 @@ export async function POST(request: Request) {
     };
 
     console.log("Saving visit payload:", payload);
+
+    // "Fill in details" on a vehicle stop: the same auto visit is filled in and
+    // counts from now on. No new visit is made.
+    const reviewVisitId = clean(body.reviewVisitId);
+    if (reviewVisitId) {
+      const identity = await getAdminIdentity(request);
+      if (!identity) return NextResponse.json({ success: false, error: "Log in first." }, { status: 401 });
+      const saved = await confirmVehicleVisit(
+        reviewVisitId,
+        {
+          accountId: payload.accountId,
+          accountName: payload.accountName,
+          visitDate: payload.visitDate,
+          visitType: payload.visitType,
+          completedBy: payload.completedBy,
+          condition: payload.conditionScore,
+          followUpNeeded: payload.followUpNeeded,
+          followUpDate: payload.followUpDate,
+          notes: payload.notes,
+        },
+        String(identity.name ?? "").trim() || "Staff"
+      );
+      return NextResponse.json({ success: true, id: saved.id, message: "Visit saved. The vehicle stop is reviewed." });
+    }
 
     // DATA_SOURCE_VISITS=postgres: saved directly, same answer shape.
     if (visitsOnPostgres()) {

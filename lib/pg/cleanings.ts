@@ -83,7 +83,9 @@ export async function listCleanings(from: string, to: string): Promise<CalendarD
       FROM sub_site_photos
       WHERE moment = 'after' AND (taken_at AT TIME ZONE ${OFFICE_TIME_ZONE})::date BETWEEN ${from}::date AND ${last}::date
     `,
-    sql`SELECT COALESCE(account_ref, '') AS account_id, visit_date::text AS day FROM visits WHERE visit_date BETWEEN ${from}::date AND ${last}::date`,
+    // An auto visit waiting for review is not proof (lib/pg/visit-counted.ts; literal here, this is a tagged template).
+    sql`SELECT COALESCE(account_ref, '') AS account_id, visit_date::text AS day FROM visits
+        WHERE visit_date BETWEEN ${from}::date AND ${last}::date AND COALESCE(to_jsonb(visits)->>'review_status', '') NOT IN ('pending', 'dismissed')`,
     sql`
       SELECT h.item_id, h.account_id, h.account_name, h.title, h.data->>'date' AS day, h.manager
       FROM handoff_items h

@@ -8,6 +8,7 @@ import {
   type ManagerVisitUpdateInput,
 } from "@/lib/data/visits";
 import { visitTimesById } from "@/lib/pg/bouncie";
+import { visitReviewStatus } from "@/lib/pg/visit-review";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -53,11 +54,12 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ success: false, error: "Visit not found." }, { status: 404 });
     }
 
-    const [editHistory, times] = await Promise.all([fetchVisitEditLog(id), visitTimesById(visit.id)]);
+    const [editHistory, times, reviewStatus] = await Promise.all([fetchVisitEditLog(id), visitTimesById(visit.id), visitReviewStatus(visit.id)]);
     // Bouncie (staff only, proxy.ts admin gate): arrival, departure, time on site, and whether Bouncie made it.
     const bouncie = times.get(visit.id) ?? null;
 
-    return NextResponse.json({ success: true, visit, editHistory, bouncie });
+    // reviewStatus (migration 104): 'pending' = an auto visit waiting for review (Fill in details / Not a visit).
+    return NextResponse.json({ success: true, visit, editHistory, bouncie, reviewStatus });
   } catch (err) {
     console.error("[visits/[id] GET]", err);
     return NextResponse.json(

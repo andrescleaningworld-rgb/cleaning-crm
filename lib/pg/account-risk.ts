@@ -18,6 +18,7 @@
 import { getSql } from "@/lib/db";
 import { complaintValidityWeightSql } from "@/lib/complaintWeights";
 import { accountLive } from "@/lib/pg/account-live";
+import { COUNTED_VISIT } from "@/lib/pg/visit-counted";
 import { getSubcontractorPerformanceMap } from "@/lib/data/subs";
 import { buildSubcontractorPerformanceKey } from "@/lib/subAccountMatching";
 import { getFeatureSetting } from "@/lib/pg/feature-settings";
@@ -77,7 +78,7 @@ async function workedOutFlags(): Promise<Map<string, AccountRisk>> {
               -- Each complaint counts as its Validity weight (lib/complaintWeights.ts): Subjective = half.
               (SELECT COALESCE(sum(${complaintValidityWeightSql("c.complaint_validity")}), 0)::float8 FROM complaints c
                 WHERE c.account_ref = a.id AND c.complaint_date >= (now() AT TIME ZONE 'America/New_York')::date - 30 AND lower(btrim(c.status)) NOT LIKE 'merged%') AS complaints30,
-              (SELECT max(v.visit_date)::text FROM visits v WHERE v.account_ref = a.id) AS last_visit
+              (SELECT max(v.visit_date)::text FROM visits v WHERE v.account_ref = a.id AND ${COUNTED_VISIT("v")}) AS last_visit
        FROM accounts a
        LEFT JOIN managers m ON m.id = a.manager_id
        LEFT JOIN subcontractors s ON s.id = a.subcontractor_id

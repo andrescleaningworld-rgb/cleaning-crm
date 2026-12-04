@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { parseISO, toISO } from "@/lib/dateUtils";
 import {
   BigButton,
@@ -20,6 +20,7 @@ import {
   SkeletonList,
   StatusPill,
   Tips,
+  showToast,
   type StatusKind,
 } from "@/app/ui";
 import AccountLink from "../components/AccountLink";
@@ -29,6 +30,7 @@ import { useManagerNames } from "../components/manager-options";
 import { useLastVisits } from "../components/last-visited";
 import { withReturnTo } from "@/lib/returnTo";
 import type { VisitFilterAccount, VisitFilterSub } from "@/lib/pg/visits";
+import type { VehicleStop } from "@/lib/pg/visit-review";
 
 type Visit = {
   id?: string;
@@ -46,7 +48,26 @@ type Visit = {
   notes?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** Linked to a Bouncie vehicle stop: the 🚗 "From vehicle" tag. */
+  fromVehicle?: boolean;
 };
+
+/** Filter and sort -> Source. "" = all visits. */
+type SourceFilter = "" | "vehicle" | "review";
+
+/** Arrival time as the office reads it (Eastern). */
+function formatTime(value: string): string {
+  if (!value) return "";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+}
+
+function formatMinutes(minutes: number | null): string {
+  if (minutes === null) return "Not known";
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} hr${rest ? ` ${rest} min` : ""}`;
+}
 
 type VisitsApiResponse = {
   success?: boolean;
@@ -131,6 +152,9 @@ export default function VisitsPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [sortBy, setSortBy] = useState<"recent" | "account">("recent");
+  // Source: every visit, visits linked to a Bouncie stop, or the vehicle stops waiting for review.
+  const [filterSource, setFilterSource] = useState<SourceFilter>("");
+  const reviewOn = filterSource === "review";
   // Layout only: filters open in a sheet, and the list shows 50 at a time.
   const [showFilters, setShowFilters] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -162,6 +186,31 @@ export default function VisitsPage() {
       }
     }
     loadVisits();
+  }, []);
+
+  // Vehicle stops to review: Bouncie auto visits waiting for a person (lib/pg/visit-review.ts).
+  // They count nowhere else on this page until someone taps Fill in details.
+  const [allStops, setStops] = useState<VehicleStop[]>([]);
+  const [stopsError, setStopsError] = useState("");
+  const loadStops = useCallback(async () => {
+    try {
+      const response = await fetch("/api/visits/review", { cache: "no-store" });
+      const data = (await response.json()) as { success?: boolean; error?: string; stops?: VehicleStop[] };
+      if (!response.ok || !data.success) throw new Error(data.error || "The vehicle stops did not load.");
+      setStops(data.stops ?? []);
+      setStopsError("");
+    } catch (err) {
+      setStopsError(err instanceof Error ? err.message : "The vehicle stops did not load.");
+    }
+  }, []);
+  useEffect(() => {
+    void loadStops();
+  }, [loadStops]);
+  const stops = useMemo(() => (scope.active ? allStops.filter((stop) => scope.matches(stop.accountId, stop.accountName)) : allStops), [allStops, scope]);
+  // Back from Fill in details (or a shared link): ?source=review / ?source=vehicle.
+  useEffect(() => {
+    const source = new URLSearchParams(window.location.search).get("source");
+    if (source === "review" || source === "vehicle") setFilterSource(source);
   }, []);
 
   const uniqueAccounts = useMemo(
@@ -213,6 +262,7 @@ export default function VisitsPage() {
       const iso = toISODate(visit.date);
       if (quick === "month" && !iso.startsWith(thisMonthPrefix)) return false;
       if (quick === "follow-up" && !needsFollowUp(visit)) return false;
+      if (filterSource === "vehicle" && !visit.fromVehicle) return false;
       if (filterAccount && clean(visit.accountName) !== filterAccount) return false;
       // The sub saved on the visit; a visit with none saved goes by the account's sub now.
       if (filterSub && (clean(visit.subId) || accountOfVisit(visit)?.subId) !== filterSub) return false;
@@ -242,13 +292,37 @@ export default function VisitsPage() {
       if (da === db) return 0;
       return da > db ? -1 : 1;
     });
-  }, [visits, search, filterAccount, filterSub, filterManager, filterStatus, dateFrom, dateTo, sortBy, quick, thisMonthPrefix, accountOfVisit]);
+  }, [visits, search, filterAccount, filterSub, filterManager, filterStatus, dateFrom, dateTo, sortBy, quick, thisMonthPrefix, accountOfVisit, filterSource]);
+
+  // Source "Vehicle stops to review": the stops, with the same Account,
+  // Subcontractor, Completed by (= who was driving), date, search and sort
+  // filters. Status does not apply (nothing has been filled in yet).
+  // `stopsFor(false)` skips Completed by, for the manager chips' counts.
+  const stopsFor = useCallback(
+    (withManager: boolean) => {
+      const term = search.toLowerCase().trim();
+      const list = stops.filter((stop) => {
+        if (filterAccount && stop.accountName !== filterAccount) return false;
+        if (filterSub && accountOfVisit({ accountId: stop.accountId, accountName: stop.accountName })?.subId !== filterSub) return false;
+        if (withManager && filterManager && !managerMatches(stop.driver, filterManager)) return false;
+        if (dateFrom && stop.date && stop.date < dateFrom) return false;
+        if (dateTo && stop.date && stop.date > dateTo) return false;
+        if (term && ![stop.accountName, stop.accountId, stop.driver, stop.vehicle].some((value) => value.toLowerCase().includes(term))) return false;
+        return true;
+      });
+      return sortBy === "account" ? [...list].sort((a, b) => a.accountName.localeCompare(b.accountName)) : list;
+    },
+    [stops, search, filterAccount, filterSub, filterManager, dateFrom, dateTo, sortBy, accountOfVisit]
+  );
+  const filteredStops = useMemo(() => stopsFor(true), [stopsFor]);
+  const stopsAnyManager = useMemo(() => stopsFor(false), [stopsFor]);
 
   // Status "Not visited": ACTIVE accounts with no visit from From to To (no
   // dates = never visited), from the same last-visit data as the Accounts
   // list's "Last visited" filter (app/components/last-visited.tsx). Account,
   // Subcontractor and Completed by (= the account's manager) still narrow it.
-  const notVisitedOn = filterStatus === "Not visited";
+  // The review list takes the place of "Not visited" when both are picked.
+  const notVisitedOn = filterStatus === "Not visited" && !reviewOn;
   const { lastVisits: everLast, failed: everFailed } = useLastVisits({ enabled: notVisitedOn });
   const rangeOn = notVisitedOn && Boolean(dateFrom || dateTo);
   const { lastVisits: rangeLast, failed: rangeFailed } = useLastVisits({ from: dateFrom, to: dateTo, enabled: rangeOn });
@@ -324,11 +398,13 @@ export default function VisitsPage() {
   );
 
   const hasActiveFilters = !!(
-    search || filterAccount || filterSub || filterManager || filterStatus || dateFrom || dateTo
+    search || filterAccount || filterSub || filterManager || filterStatus || dateFrom || dateTo || filterSource
   );
 
   function clearFilters() {
     setQuick("all");
+    setFilterSource("");
+    setSelected(new Set());
     setSearch("");
     setFilterAccount("");
     setFilterSub("");
@@ -339,8 +415,105 @@ export default function VisitsPage() {
   }
 
   const filtersOn =
-    [filterAccount, filterSub, filterManager, filterStatus, dateFrom, dateTo].filter(Boolean).length + (sortBy !== "recent" ? 1 : 0);
+    [filterAccount, filterSub, filterManager, filterStatus, dateFrom, dateTo, filterSource].filter(Boolean).length + (sortBy !== "recent" ? 1 : 0);
   const visibleVisits = filteredVisits.slice(0, visibleCount);
+
+  // Review list: tick several stops to mark them "Not a visit" together.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const shownSelected = filteredStops.filter((stop) => selected.has(stop.visitId));
+  const allShownSelected = filteredStops.length > 0 && shownSelected.length === filteredStops.length;
+  const toggleStop = (visitId: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(visitId)) next.delete(visitId);
+      else next.add(visitId);
+      return next;
+    });
+  const toggleAllShown = () => setSelected(allShownSelected ? new Set() : new Set(filteredStops.map((stop) => stop.visitId)));
+
+  // "Not a visit" (gas, lunch, passing by): one stop or the ticked ones, with an optional reason.
+  const [dismissIds, setDismissIds] = useState<string[] | null>(null);
+  const [dismissReason, setDismissReason] = useState("");
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState("");
+  const openDismiss = (ids: string[]) => {
+    setDismissIds(ids);
+    setDismissReason("");
+    setDismissError("");
+  };
+  async function confirmDismiss() {
+    if (!dismissIds?.length) return;
+    setDismissing(true);
+    setDismissError("");
+    try {
+      const response = await fetch("/api/visits/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ action: "dismiss", visitIds: dismissIds, reason: dismissReason }),
+      });
+      const data = (await response.json()) as { success?: boolean; error?: string; deleted?: number; kept?: number; skipped?: number };
+      if (!response.ok || !data.success) throw new Error(data.error || "That did not work.");
+      const done = (data.deleted ?? 0) + (data.kept ?? 0);
+      showToast(
+        `${done} vehicle stop${done === 1 ? "" : "s"} marked not a visit.${data.skipped ? ` ${data.skipped} had already been reviewed.` : ""}`
+      );
+      setSelected((current) => {
+        const next = new Set(current);
+        for (const id of dismissIds) next.delete(id);
+        return next;
+      });
+      setDismissIds(null);
+      await loadStops();
+    } catch (err) {
+      setDismissError(err instanceof Error ? err.message : "That did not work.");
+    } finally {
+      setDismissing(false);
+    }
+  }
+
+  // "Fill in details": the Add visit form, filled in from the stop; Save fills in this same auto visit.
+  const fillInHref = (stop: VehicleStop) => {
+    const params = new URLSearchParams({ review: stop.visitId, accountId: stop.accountId, account: stop.accountName, date: stop.date, manager: stop.driver });
+    return withReturnTo(`/visits/new?${params.toString()}`, "/visits?source=review");
+  };
+  const stayedText = (stop: VehicleStop) => (stop.stillThere ? `Still there, ${formatMinutes(stop.minutes)} so far` : `Stayed ${formatMinutes(stop.minutes)}`);
+  const stopButtons = (stop: VehicleStop) => (
+    <div className="ui-actions-row" style={{ marginTop: 12 }}>
+      <Link
+        href={fillInHref(stop)}
+        className="ui-btn ui-nowrap"
+        style={{ background: "#16a34a", color: "#ffffff", borderColor: "#16a34a" }}
+        aria-label={`Fill in details for the stop at ${stop.accountName || "this account"}`}
+      >
+        Fill in details
+      </Link>
+      <BigButton kind="second" onClick={() => openDismiss([stop.visitId])} aria-label={`${stop.accountName || "This stop"}: not a visit`}>
+        Not a visit
+      </BigButton>
+    </div>
+  );
+  const stopCheckbox = (stop: VehicleStop) => (
+    <label className="ui-nowrap" style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+      <input
+        type="checkbox"
+        checked={selected.has(stop.visitId)}
+        onChange={() => toggleStop(stop.visitId)}
+        style={{ width: 24, height: 24 }}
+        aria-label={`Select the stop at ${stop.accountName || "this account"} on ${formatDate(stop.date) || "an unknown date"}`}
+      />
+      Select
+    </label>
+  );
+  const vehicleTag = (
+    <span
+      className="ui-nowrap"
+      title="This visit is linked to a Bouncie vehicle stop."
+      style={{ display: "inline-block", marginLeft: 6, padding: "1px 8px", borderRadius: 999, fontSize: "0.8rem", background: "#e0f2fe", color: "#075985" }}
+    >
+      🚗 From vehicle
+    </span>
+  );
 
   // Printing puts every matching visit on paper, not only the first 50.
   function printAll() {
@@ -384,6 +557,21 @@ export default function VisitsPage() {
         <ErrorBox title="The visits did not load." text={error} />
       ) : (
         <div className="ui-print-view ui-screen-body">
+          {/* Bouncie vehicle stops waiting for a person. Only when there are some. */}
+          {!reviewOn && stops.length > 0 ? (
+            <button
+              type="button"
+              className="ui-btn w-full print:hidden"
+              onClick={() => {
+                setFilterSource("review");
+                setVisibleCount(PAGE_SIZE);
+              }}
+              style={{ justifyContent: "flex-start", minHeight: 64, fontSize: "1.15rem", fontWeight: 700, textAlign: "left", background: "#fef3c7", color: "#78350f", borderColor: "#f59e0b" }}
+            >
+              🚗 {stops.length} vehicle stop{stops.length === 1 ? " needs" : "s need"} details. Tap to review.
+            </button>
+          ) : null}
+
           {/* At a glance: tap a number to see those visits. */}
           <div className="print:hidden">
             <Counts
@@ -449,13 +637,94 @@ export default function VisitsPage() {
             )
           ) : null}
 
-          {notVisitedOn ? null : (
+          {reviewOn ? (
+            <>
+              <div className="ui-actions-row">
+                <h2 className="ui-card-title" style={{ fontSize: "1.25rem" }}>
+                  🚗 Vehicle stops to review
+                </h2>
+                <BigButton kind="quiet" onClick={() => setFilterSource("")}>
+                  Back to all visits
+                </BigButton>
+              </div>
+              <p className="ui-muted">
+                Each stop is a company vehicle that stayed at an account. It does not count as a visit until someone taps Fill in details and saves.
+              </p>
+              {/* Who was driving: the active managers on the Staff list, each with their count. Same as Filter and sort -> Completed by. */}
+              <div className="ui-chips print:hidden" role="group" aria-label="Who was driving" style={{ flexWrap: "wrap" }}>
+                <button type="button" className="ui-chip" aria-pressed={!filterManager} onClick={() => setFilterManager("")}>
+                  All ({stopsAnyManager.length})
+                </button>
+                {uniqueManagers.map((name) => (
+                  <button key={name} type="button" className="ui-chip" aria-pressed={filterManager === name} onClick={() => setFilterManager(filterManager === name ? "" : name)}>
+                    {name} ({stopsAnyManager.filter((stop) => managerMatches(stop.driver, name)).length})
+                  </button>
+                ))}
+              </div>
+              <p className="ui-muted" role="status">
+                Showing {filteredStops.length} of {stops.length} vehicle stops to review
+              </p>
+              {stopsError ? <ErrorBox title="The vehicle stops did not load." text={stopsError} /> : null}
+              {filteredStops.length === 0 ? (
+                <EmptyState icon="search" title="No vehicle stops to review here" text="Tap All, change the filters, or tap Back to all visits." />
+              ) : (
+                <>
+                  <div className="ui-actions-row print:hidden">
+                    <BigButton kind="quiet" onClick={toggleAllShown}>
+                      {allShownSelected ? "Unselect all" : `Select all ${filteredStops.length}`}
+                    </BigButton>
+                    {shownSelected.length > 0 ? (
+                      <BigButton kind="second" onClick={() => openDismiss(shownSelected.map((stop) => stop.visitId))}>
+                        Not a visit ({shownSelected.length} selected)
+                      </BigButton>
+                    ) : null}
+                  </div>
+                  <CardList
+                    label="Vehicle stops to review"
+                    items={filteredStops}
+                    getKey={(stop) => stop.visitId}
+                    renderCard={(stop) => (
+                      <Card title={<AccountLink accountId={stop.accountId} name={stop.accountName || "No account name"} />} right={stopCheckbox(stop)}>
+                        <p className="ui-card-text">
+                          {formatDate(stop.date) || "No date"}
+                          {stop.arrivedAt ? ` · Arrived ${formatTime(stop.arrivedAt)}` : ""} · {stayedText(stop)}
+                        </p>
+                        <p className="ui-card-text">
+                          Driving: {stop.driver || "Not known"}
+                          {stop.vehicle ? ` · ${stop.vehicle}` : ""}
+                        </p>
+                        {stopButtons(stop)}
+                      </Card>
+                    )}
+                    columns={[
+                      { header: "Select", cell: (stop) => stopCheckbox(stop) },
+                      { header: "Date", cell: (stop) => <span className="ui-nowrap">{formatDate(stop.date) || "No date"}</span> },
+                      {
+                        header: "Account",
+                        cell: (stop) => (
+                          <span className="ui-strong">
+                            <AccountLink accountId={stop.accountId} name={stop.accountName || "No account name"} className="ui-table-rowlink" />
+                          </span>
+                        ),
+                      },
+                      { header: "Arrived", cell: (stop) => <span className="ui-nowrap">{formatTime(stop.arrivedAt) || "Not known"}</span> },
+                      { header: "How long", cell: (stop) => (stop.stillThere ? `Still there (${formatMinutes(stop.minutes)})` : formatMinutes(stop.minutes)) },
+                      { header: "Driving", cell: (stop) => stop.driver || "Not known" },
+                      { header: "Review", cell: (stop) => stopButtons(stop) },
+                    ]}
+                  />
+                </>
+              )}
+            </>
+          ) : null}
+
+          {notVisitedOn || reviewOn ? null : (
           <p className="ui-muted" role="status">
             Showing {filteredVisits.length} of {visits.length} visits
           </p>
           )}
 
-          {notVisitedOn ? null : filteredVisits.length === 0 ? (
+          {notVisitedOn || reviewOn ? null : filteredVisits.length === 0 ? (
             <EmptyState icon="search" title="No visits here" text="Tap All visits to see every visit, or Add visit to log one." />
           ) : (
             <>
@@ -467,6 +736,7 @@ export default function VisitsPage() {
                   <Card title={<AccountLink accountId={clean(visit.accountId)} name={clean(visit.accountName) || "No account name"} />} right={conditionPill(visit)}>
                     <p className="ui-card-text">
                       {formatDate(visit.date) || "No date"} · {clean(visit.visitType) || "No type"} · {clean(visit.manager) || "No manager"}
+                      {visit.fromVehicle ? vehicleTag : null}
                     </p>
                     {clean(visit.subcontractor) ? <p className="ui-card-text">Sub: {clean(visit.subcontractor)}</p> : null}
                     <p className="ui-card-text">Follow-up: {followUpText(visit)}</p>
@@ -500,7 +770,15 @@ export default function VisitsPage() {
                       </span>
                     ),
                   },
-                  { header: "Visit Type", cell: ({ visit }) => clean(visit.visitType) || "None" },
+                  {
+                    header: "Visit Type",
+                    cell: ({ visit }) => (
+                      <>
+                        {clean(visit.visitType) || "None"}
+                        {visit.fromVehicle ? vehicleTag : null}
+                      </>
+                    ),
+                  },
                   { header: "Completed By", cell: ({ visit }) => clean(visit.manager) || "None" },
                   { header: "Subcontractor", cell: ({ visit }) => clean(visit.subcontractor) || "None" },
                   { header: "Condition", cell: ({ visit }) => conditionPill(visit) },
@@ -563,6 +841,18 @@ export default function VisitsPage() {
           <option value="Missed">Missed</option>
           <option value="Not visited">Not visited (active accounts)</option>
         </SelectField>
+        <SelectField
+          label="Source"
+          value={filterSource}
+          onChange={(e) => {
+            setFilterSource(e.target.value as SourceFilter);
+            setVisibleCount(PAGE_SIZE);
+          }}
+        >
+          <option value="">All visits</option>
+          <option value="vehicle">From vehicle 🚗</option>
+          <option value="review">Vehicle stops to review{stops.length ? ` (${stops.length})` : ""}</option>
+        </SelectField>
         <Field label="From date" optional type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
         <Field label="To date" optional type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
         <SelectField label="Sort" value={sortBy} onChange={(e) => setSortBy(e.target.value as "recent" | "account")}>
@@ -570,7 +860,9 @@ export default function VisitsPage() {
           <option value="account">Account A–Z</option>
         </SelectField>
         <p className="ui-muted" role="status">
-          {notVisitedOn
+          {reviewOn
+            ? `${filteredStops.length} vehicle stop${filteredStops.length === 1 ? "" : "s"} to review`
+            : notVisitedOn
             ? notVisited
               ? `${notVisited.length} account${notVisited.length === 1 ? "" : "s"} not visited`
               : "Loading…"
@@ -581,6 +873,29 @@ export default function VisitsPage() {
             Clear filters
           </BigButton>
         </div>
+      </Sheet>
+
+      <Sheet
+        open={dismissIds !== null}
+        title={dismissIds && dismissIds.length > 1 ? `${dismissIds.length} stops: not a visit?` : "Not a visit?"}
+        text="Gas, lunch, passing by. The stop comes off this list and never counts as a visit. If its auto visit has notes, the visit is kept (not counted); with no notes, it is removed."
+        onClose={() => setDismissIds(null)}
+        busy={dismissing}
+        actions={
+          <BigButton busy={dismissing} busyLabel="Saving…" onClick={() => void confirmDismiss()}>
+            {dismissIds && dismissIds.length > 1 ? `Mark ${dismissIds.length} not a visit` : "Mark not a visit"}
+          </BigButton>
+        }
+      >
+        <div className="ui-chips" role="group" aria-label="Quick reason" style={{ flexWrap: "wrap" }}>
+          {["Gas", "Lunch", "Passing by"].map((reason) => (
+            <button key={reason} type="button" className="ui-chip" aria-pressed={dismissReason === reason} onClick={() => setDismissReason(dismissReason === reason ? "" : reason)}>
+              {reason}
+            </button>
+          ))}
+        </div>
+        <Field label="Reason" optional value={dismissReason} onChange={(e) => setDismissReason(e.target.value)} placeholder="Gas, lunch, passing by…" />
+        {dismissError ? <ErrorBox title="That did not work." text={dismissError} /> : null}
       </Sheet>
     </Screen>
   );

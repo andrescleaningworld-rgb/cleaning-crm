@@ -7,6 +7,7 @@
 // or its notes.
 
 import { getSql } from "@/lib/db";
+import { COUNTED_VISIT } from "@/lib/pg/visit-counted";
 import { addDays, officeDay } from "@/lib/cleanings";
 import { accountStartDays, cancelledLastDays } from "@/lib/pg/accounts";
 import { generateScheduleDates, isScheduleEffectivelyActive, toISO, todayISO } from "@/lib/scheduleRecurrence";
@@ -175,7 +176,7 @@ export async function getPastVisits(accountId: string, accountName: string, limi
          WHERE visit_date IS NOT NULL AND visit_date <= CURRENT_DATE AND (account_ref = $1::text OR (account_ref IS NULL AND lower(btrim(account_name)) = lower(btrim($2::text))))
        UNION ALL
        SELECT visit_date::text AS date, 'check' AS kind FROM visits
-         WHERE visit_date IS NOT NULL AND visit_date <= CURRENT_DATE AND (account_ref = $1::text OR (account_ref IS NULL AND lower(btrim(account_name)) = lower(btrim($2::text))))`,
+         WHERE visit_date IS NOT NULL AND visit_date <= CURRENT_DATE AND ${COUNTED_VISIT()} AND (account_ref = $1::text OR (account_ref IS NULL AND lower(btrim(account_name)) = lower(btrim($2::text))))`,
       [accountId, accountName]
     ) as unknown as Promise<PortalPastVisit[]>,
     scheduledDays(accountId, isoPlusDays(today, -60), isoPlusDays(today, -1)),
