@@ -14,6 +14,8 @@ import { easternTodayIso, LastVisitedField, matchesLastVisited, useLastVisits, t
 import { BigButton, Card, EmptyState, ErrorBox, Screen, SearchBar, SelectField, Sheet, StatusPill } from "@/app/ui";
 // Company vehicles (Bouncie, Track visits on): live car tags, staff only.
 import { VehicleMarkers, clockText, onSiteVehicles, useLiveVehicles, useOnSitePinIcon } from "./vehicle-layer";
+// The map pictures: one shared setup (sends a Referer, or OpenStreetMap blocks the tiles).
+import { OSM_TILES } from "@/lib/map-tiles";
 
 const MapContainer = dynamic(
   () => import("react-leaflet").then((module) => module.MapContainer),
@@ -900,10 +902,7 @@ export default function MapPage() {
                   scrollWheelZoom
                   className="h-full w-full"
                 >
-                  <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                  />
+                  <TileLayer {...OSM_TILES} />
 
                   {currentCoords ? (
                     <Marker
