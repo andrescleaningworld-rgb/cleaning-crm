@@ -4,12 +4,13 @@
 // count per person (first name), and the same days of last week. No account,
 // address, place or vehicle position.
 //
-// Typed-in visits and Bouncie auto visits count alike, once they count at all:
-// an auto visit still waiting for review, or marked "Not a visit", counts
-// nowhere (lib/pg/visit-counted.ts).
+// A quick at-a-glance number for Jon, so it counts every visit: typed-in ones
+// and Bouncie auto visits, INCLUDING auto visits still waiting for review
+// (Andres, Dec 4 2026). Only ones marked "Not a visit" are left out. This is
+// the one place pending auto visits count; everywhere else uses COUNTED_VISIT
+// (lib/pg/visit-counted.ts).
 
 import { getSql } from "@/lib/db";
-import { COUNTED_VISIT } from "@/lib/pg/visit-counted";
 
 export type VisitsWeek = {
   /** Monday to today. */
@@ -29,7 +30,7 @@ export async function visitsThisWeek(today: string): Promise<VisitsWeek> {
             count(*) FILTER (WHERE v.visit_date BETWEEN b.monday - 7 AND b.today - 7)::int AS last_week
      FROM visits v CROSS JOIN b
      LEFT JOIN staff st ON st.id = to_jsonb(v)->>'completed_by_staff_id'
-     WHERE v.visit_date BETWEEN b.monday - 7 AND b.today AND ${COUNTED_VISIT("v")}
+     WHERE v.visit_date BETWEEN b.monday - 7 AND b.today AND COALESCE(to_jsonb(v)->>'review_status', '') <> 'dismissed'
      GROUP BY 1`,
     [today]
   )) as { who: string; this_week: number; last_week: number }[];
