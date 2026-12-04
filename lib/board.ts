@@ -201,7 +201,7 @@ export type BoardData = {
   /** Migration 062 is in: pins take a status (the big buttons in a pin's card). */
   statusOn: boolean;
   /** Textbelt credit after the last text, for the warning at the top (lib/pg/sms-credit.ts). null = not known yet. */
-  smsCredit?: { quota: number; at: string; level: "ok" | "low" | "zero" } | null;
+  smsCredit?: { quota: number; at: string; level: "ok" | "low" | "zero"; /** Texts stopped by the safety limit (lib/pg/sms-sends.ts). */ paused: { window: "hour" | "day"; limit: number; until: string } | null } | null;
 };
 
 /**

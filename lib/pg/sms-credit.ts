@@ -11,6 +11,7 @@
 import { getSql } from "@/lib/db";
 import { sendStaffNotification } from "@/lib/email";
 import { SMS_LOW_QUOTA_THRESHOLD } from "@/lib/sms";
+import { smsLimitHit, type SmsPause } from "@/lib/pg/sms-sends";
 
 const KEY = "sms_credit";
 /** Who gets the low-credit email. */
@@ -19,7 +20,13 @@ export const SMS_CREDIT_ALERT_EMAIL = "info@cleaningworldinc.com";
 type Level = "ok" | "low" | "zero";
 type Stored = { quota: number; at: string; alerted: "" | "low" | "zero" };
 
-export type SmsCredit = { quota: number; at: string; level: Level };
+export type SmsCredit = {
+  quota: number;
+  at: string;
+  level: Level;
+  /** The safety limit is reached right now (lib/pg/sms-sends.ts): no texts go out until it clears by itself. */
+  paused: SmsPause | null;
+};
 
 const levelOf = (quota: number): Level => (quota <= 0 ? "zero" : quota < SMS_LOW_QUOTA_THRESHOLD ? "low" : "ok");
 
@@ -30,11 +37,12 @@ async function read(): Promise<Stored | null> {
   return { quota: value.quota, at: String(value.at ?? ""), alerted: value.alerted === "low" || value.alerted === "zero" ? value.alerted : "" };
 }
 
-/** The last credit Textbelt reported, or null when no text has reported one yet. */
+/** The last credit Textbelt reported and whether the safety limit has texts paused; null when neither is known. */
 export async function smsCredit(): Promise<SmsCredit | null> {
   try {
-    const stored = await read();
-    return stored ? { quota: stored.quota, at: stored.at, level: levelOf(stored.quota) } : null;
+    const [stored, paused] = await Promise.all([read(), smsLimitHit()]);
+    if (!stored) return paused ? { quota: 0, at: "", level: "ok", paused } : null;
+    return { quota: stored.quota, at: stored.at, level: levelOf(stored.quota), paused };
   } catch (error) {
     console.error("[sms credit] read:", error instanceof Error ? error.message : error);
     return null;

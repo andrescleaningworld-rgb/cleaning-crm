@@ -125,6 +125,23 @@ export async function sendSms(
     return { success: true, textId: "dry-run" };
   }
 
+  // Safety limit (lib/pg/sms-sends.ts): 30 texts an hour, 150 a day. At the
+  // limit nothing goes to Textbelt; the try is logged, the board shows
+  // "Texts paused" and the office gets one email.
+  try {
+    const { notePause, smsLimitHit } = await import("@/lib/pg/sms-sends");
+    const pause = await smsLimitHit();
+    if (pause) {
+      const error = `Stopped: safety limit of ${pause.limit} texts ${pause.window === "hour" ? "per hour" : "per day"} reached`;
+      console.error(`[sms] ${error} (${routeContext}) to ***${last4}`);
+      await logSend(phone, routeContext, { success: false, error });
+      await notePause(pause, routeContext);
+      return { success: false, error };
+    }
+  } catch (error) {
+    console.error("[sms] limit check failed (texts not stopped):", error instanceof Error ? error.message : error);
+  }
+
   if (message.length > SMS_SEGMENT_WARN_LENGTH) {
     console.warn(
       `[sms] message is ${message.length} chars (${routeContext}) — exceeds one SMS segment (${SMS_SEGMENT_WARN_LENGTH}), Textbelt will send multi-segment`
