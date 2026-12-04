@@ -7,6 +7,9 @@
 // POST { action: "syncVehicles" }                  read the vehicle list from Bouncie again (also fills Equipment -> Vehicles)
 // POST { action: "saveDriver", staffId, imei, trackVisits }   one employee: their vehicle and Track visits
 // POST { action: "checkNow" }                      the same check the 15-minute cron runs
+// POST { action: "saveOffice", address, radiusFt } Ignored places: the office (looked up on the map)
+// POST { action: "ignoreAccount", accountId }      Ignored places: never detect stops at this account
+// POST { action: "unignoreAccount", accountId }
 // POST { action: "disconnect" }
 
 import { NextRequest, NextResponse } from "next/server";
@@ -25,6 +28,7 @@ import {
   syncVehicles,
 } from "@/lib/pg/bouncie";
 import { checkReminderPins } from "@/lib/pg/vehicle-maintenance";
+import { addIgnoredAccounts, bouncieIgnoreReady, getOffice, listIgnoredAccounts, removeIgnoredAccount, saveOffice } from "@/lib/pg/bouncie-ignore";
 
 /** After a Bouncie sync moved mileages: the reminder papers (lib/pg/vehicle-maintenance.ts). Never stops the answer. */
 const oilPinsAfterSync = () => checkReminderPins().catch((error) => console.error("[bouncie] reminder pins:", error instanceof Error ? error.message : "failed"));
@@ -40,9 +44,23 @@ async function staffName(request: NextRequest): Promise<string | null> {
   return String(identity.name ?? "").trim() || (identity.role === "owner" ? "Owner" : "Manager");
 }
 
+/** Ignored places (migration 105): the office and the accounts never picked up. ready false before 105. */
+async function ignoreInfo() {
+  const ready = await bouncieIgnoreReady();
+  if (!ready) return { ignore: { ready: false, office: null, accounts: [] } };
+  const [office, accounts] = await Promise.all([getOffice(), listIgnoredAccounts()]);
+  return {
+    ignore: {
+      ready: true,
+      office: office ? { address: office.address, radiusFt: office.radiusFt, found: office.lat !== null && office.lon !== null } : null,
+      accounts,
+    },
+  };
+}
+
 async function everything() {
-  const [status, settings, vehicles, drivers] = await Promise.all([bouncieStatus(), getSettings(), listVehicles(), driverList()]);
-  return { status, settings, vehicles, drivers };
+  const [status, settings, vehicles, drivers, ignore] = await Promise.all([bouncieStatus(), getSettings(), listVehicles(), driverList(), ignoreInfo()]);
+  return { status, settings, vehicles, drivers, ...ignore };
 }
 
 export async function GET(request: NextRequest) {
@@ -83,6 +101,18 @@ export async function POST(request: NextRequest) {
         if (result.busy) return refuse("A check is already running. Try again in a minute.");
         if (result.error) return NextResponse.json({ success: false, error: result.error, result, ...(await everything()) });
         return NextResponse.json({ success: true, result, ...(await everything()) });
+      }
+      case "saveOffice": {
+        await saveOffice({ address: String(body.address ?? ""), radiusFt: Number(body.radiusFt) }, by);
+        return NextResponse.json({ success: true, ...(await ignoreInfo()) });
+      }
+      case "ignoreAccount": {
+        await addIgnoredAccounts([String(body.accountId ?? "")], by);
+        return NextResponse.json({ success: true, ...(await ignoreInfo()) });
+      }
+      case "unignoreAccount": {
+        await removeIgnoredAccount(String(body.accountId ?? ""));
+        return NextResponse.json({ success: true, ...(await ignoreInfo()) });
       }
       case "disconnect": {
         await disconnect();

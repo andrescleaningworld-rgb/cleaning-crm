@@ -173,6 +173,7 @@ export default function VisitDetailPage() {
   const router = useRouter();
   const [dismissOpen, setDismissOpen] = useState(false);
   const [dismissReason, setDismissReason] = useState("");
+  const [dismissIgnore, setDismissIgnore] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -321,15 +322,15 @@ export default function VisitDetailPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ action: "dismiss", visitIds: [visitId], reason: dismissReason }),
+        body: JSON.stringify({ action: "dismiss", visitIds: [visitId], reason: dismissReason, ignoreAccount: dismissIgnore }),
       });
-      const data = (await response.json()) as { success?: boolean; error?: string; deleted?: number; kept?: number };
+      const data = (await response.json()) as { success?: boolean; error?: string; deleted?: number; kept?: number; ignored?: number };
       if (!response.ok || !data.success) throw new Error(data.error || "That did not work.");
       if (!data.deleted && !data.kept) throw new Error("This vehicle stop was already reviewed by someone else. Refresh to see it now.");
       setDismissOpen(false);
       if (data.deleted) {
         // No notes: the auto visit is gone. Back to the stops still waiting.
-        showToast("Marked not a visit.");
+        showToast(data.ignored ? "Marked not a visit. Stops at this account will not be picked up again." : "Marked not a visit.");
         router.push("/visits?source=review");
         return;
       }
@@ -417,6 +418,7 @@ export default function VisitDetailPage() {
               kind="second"
               onClick={() => {
                 setDismissReason("");
+                setDismissIgnore(false);
                 setDismissError("");
                 setDismissOpen(true);
               }}
@@ -617,6 +619,11 @@ export default function VisitDetailPage() {
           ))}
         </div>
         <Field label="Reason" optional value={dismissReason} onChange={(e) => setDismissReason(e.target.value)} placeholder="Gas, lunch, passing by…" />
+        {/* Ignored places (Settings -> Bouncie): stops at this account are never picked up again. */}
+        <label className="ui-toggle" style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={dismissIgnore} onChange={(e) => setDismissIgnore(e.target.checked)} />
+          <span>Never pick up stops at this account again.</span>
+        </label>
         {dismissError ? <ErrorBox title="That did not work." text={dismissError} /> : null}
       </Sheet>
     </Screen>

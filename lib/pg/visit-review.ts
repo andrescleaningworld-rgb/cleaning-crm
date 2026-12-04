@@ -20,6 +20,7 @@
 import { getSql } from "@/lib/db";
 import { HIDDEN_ACCOUNT_IDS } from "@/lib/pg/account-live";
 import { takeDownOkPinsAfterVisit } from "@/lib/pg/checkin-follow-up";
+import { addIgnoredAccounts, bouncieIgnoreReady, feetFromOfficeSql, getOffice } from "@/lib/pg/bouncie-ignore";
 
 let readyCache = false;
 
@@ -77,6 +78,15 @@ export async function vehicleStopsToReview(): Promise<{ ready: boolean; minStopM
   const sql = getSql();
   const settings = (await sql`SELECT min_stop_min FROM bouncie_settings WHERE id = 1`) as { min_stop_min: number }[];
   const minStopMin = Number(settings[0]?.min_stop_min ?? 5);
+  // Ignored places (migration 105): an account on the ignore list, or every stop
+  // within the office radius (its trip's end point, else the account's location).
+  // Hidden only: the auto visit stays waiting and counts nowhere.
+  const ignoreOn = await bouncieIgnoreReady();
+  const office = ignoreOn ? await getOffice() : null;
+  const officeOn = Boolean(office && office.lat !== null && office.lon !== null);
+  const atOffice = officeOn
+    ? feetFromOfficeSql("COALESCE(t.end_lat, ac.latitude)", "COALESCE(t.end_lon, ac.longitude)", "$2::float8", "$3::float8") + " <= $4::float8"
+    : "";
   const rows = (await sql.query(
     `SELECT v.visit_id, COALESCE(v.account_ref, '') AS account_id, btrim(v.account_name) AS account_name, v.visit_date::text AS day,
             min(st.arrived_at) AS arrived_at,
@@ -91,14 +101,17 @@ export async function vehicleStopsToReview(): Promise<{ ready: boolean; minStopM
      LEFT JOIN bouncie_stops st ON st.visit_id = v.visit_id AND st.status = 'visit'
      LEFT JOIN staff sf ON sf.id = st.staff_id
      LEFT JOIN bouncie_vehicles bv ON bv.imei = st.imei
+     ${officeOn ? "LEFT JOIN bouncie_trips t ON t.transaction_id = st.arrive_trip LEFT JOIN accounts ac ON ac.id = v.account_ref" : ""}
      WHERE v.review_status = 'pending' AND (v.account_ref IS NULL OR v.account_ref NOT IN ${HIDDEN_ACCOUNT_IDS})
+       ${ignoreOn ? "AND NOT EXISTS (SELECT 1 FROM bouncie_ignored_accounts ia WHERE ia.account_id = v.account_ref)" : ""}
      GROUP BY v.visit_id, v.account_ref, v.account_name, v.visit_date, v.completed_by, v.notes
      -- At least one stop lasted the minimum (still parked: that long since it arrived).
      -- An auto visit with no stop row left is shown, so it can still be reviewed.
-     HAVING count(st.id) = 0
-         OR max(extract(epoch FROM COALESCE(st.departed_at, now()) - st.arrived_at)) >= $1::int * 60
+     HAVING (count(st.id) = 0
+         OR max(extract(epoch FROM COALESCE(st.departed_at, now()) - st.arrived_at)) >= $1::int * 60)
+       ${officeOn ? `AND NOT (count(st.id) > 0 AND bool_and(COALESCE(${atOffice}, false)))` : ""}
      ORDER BY v.visit_date DESC NULLS LAST, min(st.arrived_at) DESC NULLS LAST`,
-    [minStopMin]
+    officeOn ? [minStopMin, office!.lat, office!.lon, office!.radiusFt] : [minStopMin]
   )) as {
     visit_id: string;
     account_id: string;
@@ -206,22 +219,34 @@ export async function confirmVehicleVisit(visitId: string, input: ConfirmVehicle
  * auto visit is deleted only when it has no notes; one with notes is kept
  * as 'dismissed' and counts nowhere. Visits typed in by staff are never touched.
  */
-export async function dismissVehicleStops(visitIds: string[], reason: string, by: string): Promise<{ deleted: number; kept: number; skipped: number }> {
+export async function dismissVehicleStops(
+  visitIds: string[],
+  reason: string,
+  by: string,
+  /** "Never pick up stops at this account again": the accounts go on the ignore list (migration 105). */
+  ignoreAccounts = false
+): Promise<{ deleted: number; kept: number; skipped: number; ignored: number }> {
   if (!(await visitReviewReady())) throw new Error("Vehicle stop review is not set up yet (migration 104).");
   const ids = [...new Set(visitIds.map((v) => String(v ?? "").trim()).filter(Boolean))].slice(0, 200);
   if (ids.length === 0) throw new Error("Pick at least one vehicle stop.");
   const why = reason.trim().slice(0, 300);
   const sql = getSql();
-  const result = { deleted: 0, kept: 0, skipped: 0 };
+  const result = { deleted: 0, kept: 0, skipped: 0, ignored: 0 };
+  const accounts: string[] = [];
   for (const id of ids) {
     // Only an auto visit still waiting for review.
-    const pending = (await sql.query(`SELECT btrim(COALESCE(notes, '')) <> '' AS has_notes FROM visits WHERE visit_id = $1::text AND review_status = 'pending'`, [id])) as {
+    const pending = (await sql.query(
+      `SELECT btrim(COALESCE(notes, '')) <> '' AS has_notes, account_ref FROM visits WHERE visit_id = $1::text AND review_status = 'pending'`,
+      [id]
+    )) as {
       has_notes: boolean;
+      account_ref: string | null;
     }[];
     if (pending.length === 0) {
       result.skipped += 1;
       continue;
     }
+    if (pending[0].account_ref) accounts.push(pending[0].account_ref);
     await sql.query(
       `UPDATE bouncie_stops SET status = 'dismissed', dismissed_by = $2::text, dismissed_at = now(), dismiss_reason = $3::text
        WHERE visit_id = $1::text AND status = 'visit'`,
@@ -246,5 +271,6 @@ export async function dismissVehicleStops(visitIds: string[], reason: string, by
     if (kept.length > 0) result.kept += 1;
     else result.skipped += 1;
   }
+  if (ignoreAccounts && accounts.length > 0) result.ignored = await addIgnoredAccounts(accounts, by);
   return result;
 }

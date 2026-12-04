@@ -2,7 +2,7 @@
 // this path falls through to proxy.ts's admin gate, and each call checks too.
 //
 // GET                                          the auto visits waiting for review (minimum stop time applied)
-// POST { action: "dismiss", visitIds, reason }  "Not a visit" (one or many)
+// POST { action: "dismiss", visitIds, reason, ignoreAccount }  "Not a visit" (one or many); ignoreAccount = never pick up stops there again
 //
 // "Fill in details" saves through POST /api/visits with reviewVisitId (the Add visit form).
 
@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
   const identity = await getAdminIdentity(request);
   if (!identity) return refuse("Log in first.", 401);
   const by = String(identity.name ?? "").trim() || "Staff";
-  let body: { action?: unknown; visitIds?: unknown; reason?: unknown };
+  let body: { action?: unknown; visitIds?: unknown; reason?: unknown; ignoreAccount?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -36,7 +36,8 @@ export async function POST(request: NextRequest) {
   if (body.action !== "dismiss") return refuse("Unknown action.");
   try {
     const visitIds = Array.isArray(body.visitIds) ? body.visitIds.map((v) => String(v ?? "")) : [];
-    const result = await dismissVehicleStops(visitIds, String(body.reason ?? ""), by);
+    // ignoreAccount: "Never pick up stops at this account again" (Settings -> Bouncie -> Ignored places).
+    const result = await dismissVehicleStops(visitIds, String(body.reason ?? ""), by, body.ignoreAccount === true);
     return NextResponse.json({ success: true, ...result }, { headers: noStore });
   } catch (error) {
     return refuse(error instanceof Error ? error.message : "That did not work.", 500);

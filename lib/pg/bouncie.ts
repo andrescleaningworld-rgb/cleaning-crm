@@ -23,10 +23,13 @@
 //   5. A visit made here waits for a person (migration 104, review_status
 //      'pending'): it counts nowhere until someone confirms it on Visits ->
 //      "Vehicle stops to review" (lib/pg/visit-review.ts).
+//   6. A stop at the office or at an account on the ignore list (migration
+//      105, lib/pg/bouncie-ignore.ts) is kept as 'ignored': never a visit.
 
 import { getSql } from "@/lib/db";
 import { addVisit } from "@/lib/pg/visits";
 import { visitReviewReady } from "@/lib/pg/visit-review";
+import { isIgnoredStop, isIgnoredStopById } from "@/lib/pg/bouncie-ignore";
 import { pushBouncieDriversToEquipment, syncEquipmentFromBouncie, type BouncieCar, type EquipmentSyncResult } from "@/lib/pg/bouncie-equipment";
 import {
   BouncieApiError,
@@ -483,9 +486,11 @@ async function handleTripEnd(input: TripEndInput, seen: "webhook" | "check", set
     `;
     if (!account) return "no account";
 
+    // At the office, or at an account on the ignore list (migration 105): kept as 'ignored', never a visit.
+    const ignored = await isIgnoredStop(account.id, point);
     const inserted = (await getSql()`
-      INSERT INTO bouncie_stops (arrive_trip, imei, staff_id, account_id, distance_ft, arrived_at)
-      VALUES (${input.transactionId}, ${input.imei}, ${vehicle.staff_id}, ${account.id}, ${Math.round(account.feet)}, ${input.endedAt.toISOString()})
+      INSERT INTO bouncie_stops (arrive_trip, imei, staff_id, account_id, distance_ft, arrived_at, status)
+      VALUES (${input.transactionId}, ${input.imei}, ${vehicle.staff_id}, ${account.id}, ${Math.round(account.feet)}, ${input.endedAt.toISOString()}, ${ignored ? "ignored" : "waiting"})
       ON CONFLICT (arrive_trip) DO NOTHING
       RETURNING id
     `) as { id: number }[];
@@ -503,7 +508,7 @@ async function handleTripEnd(input: TripEndInput, seen: "webhook" | "check", set
       `;
     }
     await settleStop(stopId, settings.minStopMin);
-    return "stop";
+    return ignored ? "ignored" : "stop";
   } catch (error) {
     // Let the claim go: the next check tries this trip again.
     await getSql()`UPDATE bouncie_trips SET end_done_at = NULL, end_outcome = '' WHERE transaction_id = ${input.transactionId}`;
@@ -541,6 +546,11 @@ async function settleStop(stopId: number, minStopMin: number): Promise<void> {
     }
   } else if (Date.now() - arrived < minMs) {
     return; // not long enough yet: the next check looks again
+  }
+  // Its place went on the ignore list (Settings -> Bouncie) while it waited: never a visit.
+  if (await isIgnoredStopById(stopId)) {
+    await getSql()`UPDATE bouncie_stops SET status = 'ignored' WHERE id = ${stopId} AND status = 'waiting'`;
+    return;
   }
   // Claim it, so two runs never make two visits for one stop.
   const claimed = (await getSql()`UPDATE bouncie_stops SET status = 'visit' WHERE id = ${stopId} AND status = 'waiting' RETURNING id`) as unknown[];

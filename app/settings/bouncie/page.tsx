@@ -11,12 +11,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, SkeletonList, StatusPill, friendlyDate, showToast } from "@/app/ui";
+import AccountPickerField from "@/app/components/AccountPickerField";
 
 type Status = { connected: boolean; connectedAt: string; connectedBy: string; bouncieUser: string; lastCheckedAt: string; lastError: string; lastWebhookAt: string };
 type Rules = { radiusFt: number; minStopMin: number };
 type Vehicle = { imei: string; vin: string; nickname: string; makeModel: string; staffId: string; staffName: string; trackVisits: boolean; inBouncie: boolean };
 type Driver = { staffId: string; name: string; active: boolean; imei: string; trackVisits: boolean };
-type Data = { configured: boolean; webhookKeySet: boolean; status: Status; settings: Rules; vehicles: Vehicle[]; drivers: Driver[] };
+// Ignored places (migration 105): stops here are never picked up (lib/pg/bouncie-ignore.ts).
+type IgnoredAccount = { accountId: string; name: string; addedBy: string; addedAt: string };
+type Ignore = { ready: boolean; office: { address: string; radiusFt: number; found: boolean } | null; accounts: IgnoredAccount[] };
+type Data = { configured: boolean; webhookKeySet: boolean; status: Status; settings: Rules; vehicles: Vehicle[]; drivers: Driver[]; ignore: Ignore };
 
 /** "Van 2 (2021 Ford Transit)". */
 const vehicleLabel = (vehicle: Vehicle) => {
@@ -40,6 +44,8 @@ export default function BouncieSettingsPage() {
   const [data, setData] = useState<Data | null>(null);
   const [radius, setRadius] = useState("");
   const [minutes, setMinutes] = useState("");
+  const [officeAddress, setOfficeAddress] = useState("");
+  const [officeRadius, setOfficeRadius] = useState("500");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -49,6 +55,10 @@ export default function BouncieSettingsPage() {
     if (next.settings) {
       setRadius(String(next.settings.radiusFt));
       setMinutes(String(next.settings.minStopMin));
+    }
+    if (next.ignore?.office) {
+      setOfficeAddress(next.ignore.office.address);
+      setOfficeRadius(String(next.ignore.office.radiusFt));
     }
   }, []);
 
@@ -189,6 +199,86 @@ export default function BouncieSettingsPage() {
                 </BigButton>
               </div>
             </form>
+          </Card>
+
+          <Card title="Ignored places">
+            {!data.ignore?.ready ? (
+              <p className="ui-card-text">Not set up on this database yet (migration 105).</p>
+            ) : (
+              <div className="ui-stack">
+                <p className="ui-card-text">Stops here are never picked up: no vehicle stop to review, no visit, nothing counted. Stops already found here are hidden, not deleted.</p>
+                <form
+                  className="ui-stack"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run("office", { action: "saveOffice", address: officeAddress, radiusFt: Number(officeRadius) }, "Office saved.");
+                  }}
+                >
+                  <Field
+                    label="Office location"
+                    optional
+                    hint={
+                      data.ignore.office?.address && !data.ignore.office.found
+                        ? "Not found on the map yet. Check the address and save it again."
+                        : "Any stop within the radius of this address is ignored, whichever account it matches. Leave empty for no office rule."
+                    }
+                    value={officeAddress}
+                    disabled={busy !== ""}
+                    onChange={(event) => setOfficeAddress(event.target.value)}
+                    placeholder="Street, town, state, ZIP"
+                  />
+                  <Field
+                    label="Office radius (feet)"
+                    hint="Default 500."
+                    inputMode="numeric"
+                    value={officeRadius}
+                    disabled={busy !== ""}
+                    onChange={(event) => setOfficeRadius(event.target.value.replace(/\D/g, ""))}
+                  />
+                  <div>
+                    <BigButton type="submit" busy={busy === "office"} busyLabel="Saving…" disabled={busy !== ""}>
+                      Save office
+                    </BigButton>
+                  </div>
+                </form>
+
+                <h3 className="ui-card-title">Never detect stops at these accounts</h3>
+                <AccountPickerField
+                  label="Add an account"
+                  hint="Type a few letters, then pick the account. It is added right away."
+                  value={null}
+                  onChange={(next) => {
+                    if (next?.id) void run(`ignore-${next.id}`, { action: "ignoreAccount", accountId: next.id }, `${next.name || "The account"} is on the ignore list.`);
+                  }}
+                />
+                {data.ignore.accounts.length === 0 ? (
+                  <p className="ui-muted">No accounts on the list.</p>
+                ) : (
+                  <ul className="ui-acct-list">
+                    {data.ignore.accounts.map((account) => (
+                      <li key={account.accountId} className="ui-acct">
+                        <span className="ui-acct-name">{account.name}</span>
+                        <span className="ui-muted">
+                          Added {friendlyDate(account.addedAt)}
+                          {account.addedBy ? ` by ${account.addedBy}` : ""}
+                        </span>
+                        <div style={{ marginTop: 8 }}>
+                          <BigButton
+                            kind="quiet"
+                            busy={busy === `unignore-${account.accountId}`}
+                            busyLabel="Removing…"
+                            disabled={busy !== ""}
+                            onClick={() => void run(`unignore-${account.accountId}`, { action: "unignoreAccount", accountId: account.accountId }, `${account.name} is off the ignore list.`)}
+                          >
+                            Remove
+                          </BigButton>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </Card>
 
           <Card title="Team">

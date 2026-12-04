@@ -434,11 +434,13 @@ export default function VisitsPage() {
   // "Not a visit" (gas, lunch, passing by): one stop or the ticked ones, with an optional reason.
   const [dismissIds, setDismissIds] = useState<string[] | null>(null);
   const [dismissReason, setDismissReason] = useState("");
+  const [dismissIgnore, setDismissIgnore] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState("");
   const openDismiss = (ids: string[]) => {
     setDismissIds(ids);
     setDismissReason("");
+    setDismissIgnore(false);
     setDismissError("");
   };
   async function confirmDismiss() {
@@ -450,13 +452,13 @@ export default function VisitsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ action: "dismiss", visitIds: dismissIds, reason: dismissReason }),
+        body: JSON.stringify({ action: "dismiss", visitIds: dismissIds, reason: dismissReason, ignoreAccount: dismissIgnore }),
       });
-      const data = (await response.json()) as { success?: boolean; error?: string; deleted?: number; kept?: number; skipped?: number };
+      const data = (await response.json()) as { success?: boolean; error?: string; deleted?: number; kept?: number; skipped?: number; ignored?: number };
       if (!response.ok || !data.success) throw new Error(data.error || "That did not work.");
       const done = (data.deleted ?? 0) + (data.kept ?? 0);
       showToast(
-        `${done} vehicle stop${done === 1 ? "" : "s"} marked not a visit.${data.skipped ? ` ${data.skipped} had already been reviewed.` : ""}`
+        `${done} vehicle stop${done === 1 ? "" : "s"} marked not a visit.${data.skipped ? ` ${data.skipped} had already been reviewed.` : ""}${data.ignored ? ` ${data.ignored} account${data.ignored === 1 ? "" : "s"} added to Ignored places.` : ""}`
       );
       setSelected((current) => {
         const next = new Set(current);
@@ -895,6 +897,11 @@ export default function VisitsPage() {
           ))}
         </div>
         <Field label="Reason" optional value={dismissReason} onChange={(e) => setDismissReason(e.target.value)} placeholder="Gas, lunch, passing by…" />
+        {/* Ignored places (Settings -> Bouncie): stops at this account are never picked up again. */}
+        <label className="ui-toggle" style={{ marginTop: 8 }}>
+          <input type="checkbox" checked={dismissIgnore} onChange={(e) => setDismissIgnore(e.target.checked)} />
+          <span>{dismissIds && dismissIds.length > 1 ? "Never pick up stops at these accounts again." : "Never pick up stops at this account again."}</span>
+        </label>
         {dismissError ? <ErrorBox title="That did not work." text={dismissError} /> : null}
       </Sheet>
     </Screen>
