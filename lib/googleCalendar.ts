@@ -271,3 +271,66 @@ export async function deleteCalendarEventForToDo(eventId: string): Promise<{ fai
     return { failed: true };
   }
 }
+
+// "Plan my week" (app/routes, lib/pg/route-plans.ts): one all-day event per
+// planned day on the same calendar as the to-dos, in the manager's colour,
+// with the stops listed. Only when the plan's "Put on Google Calendar" switch
+// is on. Creates the event, or updates it when the day already has one (and
+// creates it again when it was deleted by hand). Removing a day or archiving
+// the plan uses deleteCalendarEventForToDo above (any event ID works there).
+// Best-effort like the rest of this file: never throws.
+export type RouteDayEventInput = {
+  /** "" = no event yet. */
+  eventId: string;
+  date: string;
+  title: string;
+  description: string;
+  location: string;
+  manager: string;
+};
+
+export async function saveRouteDayEvent(input: RouteDayEventInput): Promise<CalendarSyncResult> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return { eventId: input.eventId || null, failed: true };
+
+  if (isOutboundDryRun()) {
+    logDryRun(`calendar event (route day ${input.eventId ? "update" : "create"})`, `${input.title} on ${input.date}`);
+    return { eventId: input.eventId || `dry-run-${Date.now()}`, failed: false };
+  }
+
+  const calendarId = process.env.GOOGLE_CALENDAR_ID;
+  if (!calendarId) {
+    console.error("[googleCalendar] GOOGLE_CALENDAR_ID is not configured — skipping the route day event.");
+    return { eventId: input.eventId || null, failed: true };
+  }
+
+  try {
+    const colorId = input.manager ? await getManagerCalendarColorId(input.manager) : "";
+    const calendar = getCalendarClient();
+    const requestBody = {
+      summary: input.title,
+      description: input.description || undefined,
+      location: input.location || undefined,
+      start: { date: input.date, dateTime: null, timeZone: null },
+      end: { date: nextDay(input.date), dateTime: null, timeZone: null },
+      colorId: colorId || undefined,
+      reminders: DEFAULT_EVENT_REMINDERS,
+      // An event deleted by hand can still answer a patch (as "cancelled"): this brings it back.
+      status: "confirmed",
+    };
+    if (input.eventId) {
+      try {
+        await calendar.events.patch({ calendarId, eventId: input.eventId, requestBody });
+        return { eventId: input.eventId, failed: false };
+      } catch (error) {
+        const status = (error as { code?: number; status?: number })?.code ?? (error as { status?: number })?.status;
+        if (status !== 404 && status !== 410) throw error;
+        // Deleted by hand: make it again below.
+      }
+    }
+    const response = await calendar.events.insert({ calendarId, requestBody });
+    return { eventId: response.data.id ?? null, failed: false };
+  } catch (error) {
+    console.error("[googleCalendar] saveRouteDayEvent failed:", error instanceof Error ? error.message : error);
+    return { eventId: input.eventId || null, failed: true };
+  }
+}

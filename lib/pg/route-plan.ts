@@ -66,3 +66,48 @@ export async function stopForAccount(accountId: string): Promise<RouteStop | nul
   const [rows, lastVisits] = await Promise.all([activeRows(accountId), lastVisitByAccount()]);
   return rows[0] ? toStop(rows[0], lastVisits) : null;
 }
+
+/**
+ * A stop in a saved week plan, read fresh. `problem` says why it can't be
+ * driven to any more ("" = fine): then lat/lng are null and it gets no map link.
+ */
+export type PlanStop = Omit<RouteStop, "lat" | "lng"> & { lat: number | null; lng: number | null; problem: string };
+
+/** The saved plan's accounts by ID, whatever their status now (deleted ones come back as "not found"). */
+export async function planStops(accountIds: string[]): Promise<Record<string, PlanStop>> {
+  const ids = [...new Set(accountIds.filter(Boolean))];
+  if (!ids.length) return {};
+  const [rows, lastVisits] = await Promise.all([
+    getSql().query(
+      `SELECT a.id, btrim(COALESCE(a.account_name, '')) AS account_name, btrim(COALESCE(a.address, '')) AS address,
+              btrim(COALESCE(a.city, '')) AS city, btrim(COALESCE(a.zip, '')) AS zip, btrim(COALESCE(a.manager_raw, '')) AS manager,
+              btrim(COALESCE(a.latitude_raw, '')) AS lat, btrim(COALESCE(a.longitude_raw, '')) AS lng, a.status_key
+       FROM accounts a
+       WHERE a.id = ANY($1::text[]) AND ${accountLive("a")}`,
+      [ids]
+    ) as unknown as Promise<(Row & { status_key: string })[]>,
+    lastVisitByAccount(),
+  ]);
+  const found: Record<string, PlanStop> = {};
+  for (const row of rows) {
+    const stop = row.lat && row.lng ? toStop(row, lastVisits) : null;
+    const lastVisit = lastVisits[row.id]?.slice(0, 10) || null;
+    const active = row.status_key === "active";
+    found[row.id] =
+      stop && active
+        ? { ...stop, problem: "" }
+        : {
+            accountId: row.id,
+            name: row.account_name || "Unnamed account",
+            address: stop?.address ?? row.address,
+            lastVisit,
+            lat: null,
+            lng: null,
+            problem: active ? "No map point any more." : `Not active any more (${row.status_key || "no status"}).`,
+          };
+  }
+  for (const id of ids) {
+    if (!found[id]) found[id] = { accountId: id, name: "Account not found", address: "", lastVisit: null, lat: null, lng: null, problem: "Not found (deleted?)." };
+  }
+  return found;
+}

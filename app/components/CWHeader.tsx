@@ -62,6 +62,8 @@ const ADMIN_GROUPS: NavGroup[] = [
       // Company vehicles: connect Bouncie, who drives what, Track visits (staff menu only).
       { href: "/settings/bouncie", label: "Bouncie", icon: "car" },
       { href: "/map", label: "Map", icon: "map" },
+      // Plan my week: saved week routes (app/routes), managers and the owner.
+      { href: "/routes", label: "Routes", icon: "map" },
       { href: "/portal-requests", label: "Portal Requests", icon: "portal" },
       { href: "/notifications", label: "Notifications", icon: "bell" },
       { href: "/email-log", label: "Email log", icon: "mail" },

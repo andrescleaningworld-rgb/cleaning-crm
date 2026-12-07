@@ -3516,6 +3516,78 @@ button.ui-counttile-new {
   text-decoration: none;
 }
 
+/* Plan my week (app/routes/week-editor.tsx). */
+.route-week {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.route-week-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.route-week-daybtn {
+  min-height: 48px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-control);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font: 700 16px/1 var(--ui-font);
+  cursor: pointer;
+}
+
+.route-week-daybtn[aria-pressed="true"] {
+  border-color: var(--ui-navy, #003b7a);
+  background: var(--ui-navy, #003b7a);
+  color: #fff;
+}
+
+.route-week-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  font-weight: 700;
+}
+
+.route-week-switch input {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+.route-week-save {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.route-week-problem {
+  color: var(--ui-bad);
+  font-weight: 700;
+}
+
+.route-week-move {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.route-week-move select {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-control);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  /* 16px or more: iPhone does not zoom in when it is tapped. */
+  font-size: 16px;
+}
+
 .ui-next-snapshot {
   margin-top: 14px;
   padding-top: 12px;

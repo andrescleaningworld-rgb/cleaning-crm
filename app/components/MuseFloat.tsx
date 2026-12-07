@@ -5,7 +5,7 @@
 //   - Summary of <account> (./muse-summary.tsx): on an account page that
 //     account, anywhere else the last account opened in this browser, with
 //     its name shown (./last-account.tsx).
-//   - Plan my route (./route-planner.tsx).
+//   - Plan my route (./route-planner.tsx) and Plan my week (app/routes).
 // Staff only (the same check as the header: cwRole in this browser, else
 // /api/session-role). Never on the login page, the TV board or the customer
 // and sub portals. The routes it calls check the staff login again.
@@ -52,6 +52,12 @@ export default function MuseFloat() {
     };
   }, [pathname]);
 
+  // A link in the panel (Plan my week) goes to another page: the panel closes.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPanel("none");
+  }, [pathname]);
+
   // The last account opened: read now, and again when an account page saves one.
   useEffect(() => {
     const read = () => setLast(readLastAccount());
@@ -88,6 +94,9 @@ export default function MuseFloat() {
           {last ? <MuseSummary key={last.id} accountId={last.id} accountName={last.name} /> : null}
           <BigButton kind="second" onClick={() => setPanel("route")}>
             Plan my route
+          </BigButton>
+          <BigButton kind="second" href="/routes?new=1">
+            Plan my week
           </BigButton>
         </div>
       </Sheet>

@@ -1,5 +1,5 @@
-// "Plan my route": which due accounts to visit and in what order, and the
-// Google Maps links. Pure math, no database: the server (app/api/route-plan)
+// "Plan my route" and "Plan my week": which due accounts to visit and in what
+// order, and the Google Maps links. Pure math, no database: the server (app/api/route-plan)
 // uses it to pick the stops, and the planner (app/components/route-planner.tsx)
 // uses it again to re-order after a stop is removed or added.
 //
@@ -95,6 +95,71 @@ export function pickStops<T extends RoutePoint>(start: RoutePoint, due: T[], cou
     if (!best || total < best.miles) best = { stops: ordered, miles: total };
   }
   return best ? best.stops : [];
+}
+
+/**
+ * "Plan my week": `dayCount` days of up to `perDay` due accounts each, every
+ * day one area. Day by day it takes the tightest group left (pickStops);
+ * then it swaps stops between days, or moves one to a day with room,
+ * whenever that makes the week's driving shorter. Each day comes back in
+ * driving order, and the days nearest the start come first. When there are
+ * not enough due accounts, the last days are short or empty.
+ */
+export function planWeek<T extends RoutePoint>(start: RoutePoint, due: T[], dayCount: number, perDay: number): T[][] {
+  const wanted = Math.max(1, Math.min(perDay, MAX_STOPS));
+  let left = [...due];
+  let days: T[][] = [];
+  for (let d = 0; d < dayCount; d++) {
+    const group = left.length ? pickStops(start, left, wanted) : [];
+    const taken = new Set(group);
+    left = left.filter((stop) => !taken.has(stop));
+    days.push(group);
+  }
+
+  const cost = (day: T[]) => routeMiles(start, day);
+  let improved = true;
+  for (let pass = 0; improved && pass < 10; pass++) {
+    improved = false;
+    for (let a = 0; a < days.length; a++) {
+      for (let b = 0; b < days.length; b++) {
+        if (a === b) continue;
+        const before = cost(days[a]) + cost(days[b]);
+        // Move one stop to a day with room.
+        if (days[b].length < wanted) {
+          let moved = false;
+          for (const stop of days[a]) {
+            const nextA = orderStops(start, days[a].filter((s) => s !== stop));
+            const nextB = orderStops(start, [...days[b], stop]);
+            if (cost(nextA) + cost(nextB) + 1e-9 < before) {
+              days[a] = nextA;
+              days[b] = nextB;
+              improved = moved = true;
+              break;
+            }
+          }
+          if (moved) continue;
+        }
+        // Swap two stops (only one way round per pair).
+        if (b < a) continue;
+        swap: for (const x of days[a]) {
+          for (const y of days[b]) {
+            const nextA = orderStops(start, days[a].map((s) => (s === x ? y : s)));
+            const nextB = orderStops(start, days[b].map((s) => (s === y ? x : s)));
+            if (cost(nextA) + cost(nextB) + 1e-9 < cost(days[a]) + cost(days[b])) {
+              days[a] = nextA;
+              days[b] = nextB;
+              improved = true;
+              break swap;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const nearest = (day: T[]) => (day.length ? miles(start, day[0]) : Number.POSITIVE_INFINITY);
+  days = days.map((day) => orderStops(start, day));
+  return days.sort((x, y) => nearest(x) - nearest(y));
 }
 
 const place = (point: RoutePoint & { address?: string }) => (point.address?.trim() ? point.address.trim() : `${point.lat.toFixed(6)},${point.lng.toFixed(6)}`);

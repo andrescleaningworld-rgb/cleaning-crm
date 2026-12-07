@@ -831,9 +831,15 @@ export default function MapPage() {
         </BigButton>
       </div>
 
-      <BigButton kind="second" onClick={() => setShowRoutePlanner(true)}>
-        Plan my route
-      </BigButton>
+      <div className="ui-actions-row">
+        <BigButton kind="second" onClick={() => setShowRoutePlanner(true)}>
+          Plan my route
+        </BigButton>
+        {/* Plan my week: saved week plans (app/routes). */}
+        <BigButton kind="second" href="/routes?new=1">
+          Plan my week
+        </BigButton>
+      </div>
       <RoutePlannerSheet open={showRoutePlanner} onClose={() => setShowRoutePlanner(false)} />
 
       <div role="status">
