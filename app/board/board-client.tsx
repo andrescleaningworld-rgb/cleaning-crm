@@ -42,6 +42,7 @@ import MarkateCheckNow from "../components/MarkateCheckNow";
 import { enterFullScreen } from "./full-screen";
 import NotifySubButton from "../components/notify-sub-button";
 import SendToCwNow from "../components/send-to-cw-now";
+import MarkateSubPayBox, { isMarkateSubPayPaper } from "./markate-sub-pay";
 import { checkinComplaintHref } from "@/lib/customerCheckin";
 import SmsCreditBanner from "../components/sms-credit-banner";
 import EmailWorkReportSheet from "../components/email-work-report";
@@ -495,6 +496,17 @@ export default function BoardClient({ startTab, phoneOpensMine = false }: { star
               <BigButton className={styles.jobDoneButton} icon="check" disabled={busy} onClick={() => openDetails(open, "#done")} data-extra-job-done>
                 Done ✓
               </BigButton>
+            ) : null}
+            {/* A Markate extra job's "Fill in sub pay": the sub + pay, or In-house. Either takes the paper down. */}
+            {isMarkateSubPayPaper(open.itemId) && !open.recordDone ? (
+              <MarkateSubPayBox
+                key={open.itemId}
+                itemId={open.itemId}
+                onDone={() => {
+                  setOpenKey("");
+                  void load(true);
+                }}
+              />
             ) : null}
             {/* An extra job not sent yet. Once sent, its CW Now card shows below instead. */}
             {isExtraJob(open) && !open.cwNow?.taskId ? <SendToCwNow key={open.itemId} jobId={open.itemId.slice("job-".length)} onSent={() => void load(true)} /> : null}

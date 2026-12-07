@@ -457,6 +457,12 @@ export default function ExtraJobForm({ accountId: startAccountId = "", editId = 
           <div className="ui-field" role="group" aria-label="How it came in">
             <span className="ui-label">How it came in</span>
             <div className={styles.choices}>
+              {/* Made by the Markate import: shown, kept unless another is picked. */}
+              {source === "markate" ? (
+                <button type="button" className={styles.choice} aria-pressed disabled>
+                  From Markate
+                </button>
+              ) : null}
               {SOURCES.map((option) => (
                 <button key={option.value} type="button" className={styles.choice} aria-pressed={source === option.value} disabled={saving} onClick={() => setSource(option.value)}>
                   {option.label}

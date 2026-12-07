@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SkeletonList, StatusPill, friendlyDate, showToast } from "@/app/ui";
 import MarkateCheckNow from "@/app/components/MarkateCheckNow";
+import MarkateExtraWork from "./extra-work";
 
 type Status = { connected: boolean; connectedAt: string; connectedBy: string; lastCheckedAt: string; lastError: string; lastFound: number };
 
@@ -302,6 +303,9 @@ export default function MarkateSettingsPage() {
               </ul>
             )}
           </Card>
+
+          {/* Markate extra work -> Extra Jobs + Sales (switch, Needs a match, Dry run, log). */}
+          <MarkateExtraWork />
         </>
       )}
     </Screen>

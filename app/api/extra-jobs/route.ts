@@ -90,7 +90,9 @@ export async function POST(request: NextRequest) {
     // "update" is the same form again, for a job that is still on Set up.
     if (action === "create" || action === "update") {
       const source = clean(body.source) as ExtraJobSource;
-      if (!SOURCES.some((option) => option.value === source)) return refuse("Pick how it came in.");
+      // "From Markate" is never picked; a job the import made keeps it when edited.
+      const keepsMarkate = source === "markate" && action === "update" && (await getExtraJob(clean(body.id)))?.source === "markate";
+      if (!keepsMarkate && !SOURCES.some((option) => option.value === source)) return refuse("Pick how it came in.");
       // In-house: our own crew did it. No sub, no sub pay (migration 067).
       const inHouse = body.inHouse === true;
       if (inHouse && !(await inHouseReady())) return refuse("In-house is not set up in this database yet. Pick the sub.", 409);

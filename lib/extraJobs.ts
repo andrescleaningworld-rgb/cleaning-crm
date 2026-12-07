@@ -27,7 +27,8 @@ export function commissionLabel(job: { commissionType: ExtraJobCommission; recur
   return `Recurring 4%, ${dayLabel(job.recurringStartDate, false)} – ${job.recurringEndDate ? dayLabel(job.recurringEndDate, false) : "ongoing"}`;
 }
 
-export type ExtraJobSource = "call" | "text" | "email" | "portal";
+/** "markate": made by the Markate extra work import (migration 109); never picked on the form. */
+export type ExtraJobSource = "call" | "text" | "email" | "portal" | "markate";
 
 export const SOURCES: { value: ExtraJobSource; label: string }[] = [
   { value: "call", label: "Call" },
@@ -36,7 +37,7 @@ export const SOURCES: { value: ExtraJobSource; label: string }[] = [
   { value: "portal", label: "Portal" },
 ];
 
-export const SOURCE_LABEL: Record<ExtraJobSource, string> = { call: "Call", text: "Text", email: "Email", portal: "Portal" };
+export const SOURCE_LABEL: Record<ExtraJobSource, string> = { call: "Call", text: "Text", email: "Email", portal: "Portal", markate: "From Markate" };
 
 export type ExtraJobStatus = "setup" | "done" | "cancelled";
 
