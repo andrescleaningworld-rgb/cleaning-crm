@@ -38,6 +38,7 @@ import SitePhotos from "./site-photos";
 import PhotosLink from "./photos-link";
 import AccountEverything from "./account-everything";
 import AccountSignals from "./account-signals";
+import AccountAiSummary from "./account-ai-summary";
 import AccountCheckins from "./checkins";
 import TeamTodos from "./team-todos";
 import { CwNowAddSheet } from "@/app/board/cw-now-task";
@@ -1121,6 +1122,8 @@ export default function AccountDetailPage() {
             >
               {/* Gold "Ready to start" (lib/setupWizard.ts isReadyToStart); nothing otherwise. */}
               <SetupReadyBadge accountId={thisAccountId} refreshKey={welcomeVersion + flowVersion} />
+              {/* "Summary": Muse's why / what happened last / next actions, only when tapped. */}
+              <AccountAiSummary key={`ai-summary-${thisAccountId}`} accountId={thisAccountId} />
               {/* The Snapshot, what More opens, and the More / Less button live in the banner. */}
               <div className="ui-next-snapshot" data-account-snapshot>
                 <p className="ui-next-label">Snapshot</p>

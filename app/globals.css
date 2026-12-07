@@ -3365,6 +3365,43 @@ button.ui-counttile-new {
 }
 
 /* The account's Snapshot, at the bottom of the banner (app/accounts/[id]/page.tsx). */
+/* The account banner's "Summary" button and its card (app/accounts/[id]/account-ai-summary.tsx). */
+.ai-summary {
+  margin-top: 12px;
+  color: var(--ui-ink);
+}
+
+.ai-summary-card {
+  margin-top: 10px;
+}
+
+.ai-summary-card p {
+  margin: 0 0 8px;
+}
+
+.ai-summary-card .ai-summary-label {
+  margin: 10px 0 2px;
+  font-size: 14px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-navy);
+}
+
+.ai-summary-actions {
+  margin: 0 0 8px;
+  padding-left: 22px;
+}
+
+.ai-summary-actions li {
+  margin-bottom: 4px;
+}
+
+.ai-summary-card .ai-summary-note {
+  margin-top: 10px;
+  font-size: 14px;
+}
+
 .ui-next-snapshot {
   margin-top: 14px;
   padding-top: 12px;
