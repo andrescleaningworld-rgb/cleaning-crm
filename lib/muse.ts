@@ -78,6 +78,8 @@ export async function museStructured<T extends z.ZodType>(input: {
   content: string;
   maxTokens?: number;
   effort?: MuseEffort;
+  /** Told the tokens used (input, output incl. thinking), for cost logs. */
+  onUsage?: (usage: { input: number; output: number }) => void;
 }): Promise<z.infer<T> | null> {
   const client = museClient();
   if (!client) return null;
@@ -93,6 +95,7 @@ export async function museStructured<T extends z.ZodType>(input: {
       },
       { timeout: TIMEOUT_MS, maxRetries: 1 }
     );
+    input.onUsage?.({ input: message.usage?.input_tokens ?? 0, output: message.usage?.output_tokens ?? 0 });
     if (message.stop_reason === "refusal") return null;
     const text = message.content.map((block) => (block.type === "text" ? block.text : "")).join("").trim();
     const checked = input.schema.safeParse(jsonIn(text));

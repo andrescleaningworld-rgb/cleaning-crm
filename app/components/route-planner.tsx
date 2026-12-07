@@ -10,6 +10,8 @@
 // Muse is asked only when "What to check" is tapped (about $0.011 for 6
 // stops, lib/museRouteNotes.ts); planning itself costs nothing.
 // Read only: no visit is created (Bouncie logs the real stops).
+// From the Muse panel, the account picked there (includeAccount) is always
+// one of the stops, so "What to check" covers it too.
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -39,7 +41,7 @@ function myLocation(): Promise<{ lat: number; lng: number } | null> {
   });
 }
 
-export default function RoutePlannerSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function RoutePlannerSheet({ open, onClose, includeAccount = null }: { open: boolean; onClose: () => void; includeAccount?: PickedAccount | null }) {
   const managers = useManagerNames();
   const [manager, setManager] = useState<string | null>(null);
   const [stopCount, setStopCount] = useState(6);
@@ -89,8 +91,18 @@ export default function RoutePlannerSheet({ open, onClose }: { open: boolean; on
         setMessage(data.error || "The route did not load. Try again in a minute.");
         return;
       }
-      setPlan({ start: data.start, stops: data.stops, dueCount: data.dueCount ?? 0, noPoint: data.noPoint ?? 0 });
-      if (fellBack) setMessage("Couldn't get your location, so the route starts at the office.");
+      let stops = data.stops;
+      let note = fellBack ? "Couldn't get your location, so the route starts at the office." : "";
+      // The Muse panel's account: added when it is not already a stop (and there is room).
+      if (includeAccount?.id && !stops.some((stop) => stop.accountId === includeAccount.id)) {
+        const extra = await fetch(`/api/route-plan?account=${encodeURIComponent(includeAccount.id)}`, { cache: "no-store" })
+          .then((r) => r.json() as Promise<{ success?: boolean; error?: string; stop?: RouteStop }>)
+          .catch(() => ({ success: false, error: "" }) as { success?: boolean; error?: string; stop?: RouteStop });
+        if (extra.success && extra.stop && stops.length < MAX_STOPS) stops = orderStops(data.start, [...stops, extra.stop]);
+        else note = [note, `${includeAccount.name} could not be added${extra.error ? `: ${extra.error}` : "."}`].filter(Boolean).join(" ");
+      }
+      setPlan({ start: data.start, stops, dueCount: data.dueCount ?? 0, noPoint: data.noPoint ?? 0 });
+      if (note) setMessage(note);
     } catch {
       setMessage("The route did not load. Check the signal and try again.");
     } finally {
@@ -144,7 +156,7 @@ export default function RoutePlannerSheet({ open, onClose }: { open: boolean; on
   }
 
   return (
-    <Sheet open={open} title="Plan my route" text="Accounts due for a visit, near each other, in driving order. Nothing is saved." onClose={onClose}>
+    <Sheet open={open} title="Plan my route" text={includeAccount ? `Accounts due for a visit near each other, plus ${includeAccount.name}, in driving order. Nothing is saved.` : "Accounts due for a visit, near each other, in driving order. Nothing is saved."} onClose={onClose}>
       <div className="route-plan">
         <SelectField label="Manager" value={manager ?? ""} onChange={(event) => setManager(event.target.value)} hint={managers.failed ? "Couldn't load the managers." : undefined}>
           <option value="">All managers</option>

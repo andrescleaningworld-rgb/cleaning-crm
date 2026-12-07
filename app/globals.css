@@ -6011,3 +6011,75 @@ html[data-tv-mode] body > div:not(.cw-app-shell) {
   height: 22px;
   flex: none;
 }
+
+/* Ask Muse (app/components/ask-muse.tsx): big, plain chat. */
+.ask-muse {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+.ask-muse-log {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.ask-muse-me {
+  align-self: flex-end;
+  max-width: 85%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--ui-navy, #003b7a);
+  color: #fff;
+  white-space: pre-wrap;
+}
+
+.ask-muse-reply {
+  max-width: 95%;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: 16px 16px 16px 4px;
+  background: var(--ui-surface);
+}
+
+.ask-muse-reply > p {
+  margin: 0 0 8px;
+}
+
+.ask-muse-help {
+  font-size: 16px;
+}
+
+.ask-muse-help a {
+  font-weight: 700;
+}
+
+.ask-muse-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 2px solid var(--ui-navy, #003b7a);
+  border-radius: var(--ui-r-control);
+}
+
+.ask-muse-card p {
+  margin: 0;
+}
+
+.ask-muse-quote {
+  font-style: italic;
+  white-space: pre-wrap;
+}
+
+.ask-muse-box {
+  font-size: 18px;
+  min-height: 88px;
+}
