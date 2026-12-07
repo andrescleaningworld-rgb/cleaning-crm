@@ -408,6 +408,13 @@ export default function CWHeader() {
             </button>
           ) : null}
 
+          {/* Muse, Andres's voice agent, lives outside the app (meta.ai): staff only, opens in a new tab. */}
+          {role === "admin" && !isLoginPage ? (
+            <a href={MUSE_URL} target="_blank" rel="noopener noreferrer" className="cw-topbar-btn" aria-label="Open Muse (opens in a new tab)" title="Muse">
+              <MuseIcon />
+            </a>
+          ) : null}
+
           {!isLoginPage &&
             (shell.tipsCount > 0 ? (
               <button
@@ -497,6 +504,18 @@ function BackArrow() {
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M15 5l-7 7 7 7" />
+    </svg>
+  );
+}
+
+const MUSE_URL = "https://www.meta.ai";
+
+/** A microphone: Muse is the voice agent. */
+function MuseIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
     </svg>
   );
 }
