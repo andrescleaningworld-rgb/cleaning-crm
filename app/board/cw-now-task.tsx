@@ -81,10 +81,26 @@ export function StaffTaskButton({ task, today, hideAccount = false, statusText, 
 
 /* ---------- Add to-do ---------- */
 
-export function CwNowAddSheet({ open, onClose, onAdded, presetAccount = null }: { open: boolean; onClose: () => void; onAdded: () => void; /** Opened from an account: it is picked, and its sub fills in. */ presetAccount?: PickedAccount | null }) {
+export function CwNowAddSheet({
+  open,
+  onClose,
+  onAdded,
+  presetAccount = null,
+  presetTask = "",
+}: {
+  open: boolean;
+  onClose: () => void;
+  onAdded: () => void;
+  /** Opened from an account: it is picked, and its sub fills in. */
+  presetAccount?: PickedAccount | null;
+  /** The task words to start with (the Recorder's action items). Nothing is sent until "Send to team". */
+  presetTask?: string;
+}) {
   const preset = useRef(presetAccount);
+  const presetWords = useRef(presetTask);
   useEffect(() => {
     preset.current = presetAccount;
+    presetWords.current = presetTask;
   });
   const [opening, setOpening] = useState(0);
   const [ready, setReady] = useState<boolean | null>(null);
@@ -126,7 +142,7 @@ export function CwNowAddSheet({ open, onClose, onAdded, presetAccount = null }: 
     setAccountQuery("");
     setSubId("");
     setSubNote("");
-    setTask("");
+    setTask(presetWords.current);
     setDueDate("");
     setDueTime("");
     setUrgent(false);

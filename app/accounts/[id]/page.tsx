@@ -39,6 +39,7 @@ import PhotosLink from "./photos-link";
 import AccountEverything from "./account-everything";
 import AccountSignals from "./account-signals";
 import { RememberAccount } from "@/app/components/last-account";
+import AccountRecordings from "@/app/components/recorder/AccountRecordings";
 import AccountCheckins from "./checkins";
 import TeamTodos from "./team-todos";
 import { CwNowAddSheet } from "@/app/board/cw-now-task";
@@ -1313,6 +1314,11 @@ export default function AccountDetailPage() {
   
               <SitePhotos accountId={thisAccountId} accountName={accountName} />
   
+              {/* Recorder + this account's saved recordings (transcript, Muse's notes, private audio if kept). */}
+              <div className="account-detail-print-hide">
+                <AccountRecordings accountId={thisAccountId} accountName={accountName} />
+              </div>
+
               {/* Every save: who, when, and each field's old → new value. */}
               <div className="account-detail-print-hide">
                 <AccountHistory key={welcomeVersion} accountId={getAccountId(account, rawAccountIdFromUrl)} />

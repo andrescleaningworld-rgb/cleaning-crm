@@ -5857,3 +5857,157 @@ html[data-tv-mode] body > div:not(.cw-app-shell) {
     border: 0;
   }
 }
+
+/* The Recorder (app/components/recorder). */
+.recorder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The file box hides inside the big Upload button. */
+.recorder-upload {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.recorder-upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.recorder-live {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+  text-align: center;
+}
+
+.recorder-dot {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-bad);
+}
+
+.recorder-dot span {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--ui-bad);
+  vertical-align: middle;
+  animation: recorder-blink 1.2s infinite;
+}
+
+@keyframes recorder-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recorder-dot span {
+    animation: none;
+  }
+}
+
+.recorder-message {
+  font-weight: 700;
+}
+
+.recorder-h {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ui-navy, #003b7a);
+}
+
+.recorder-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.recorder-items li > span:first-child {
+  display: block;
+}
+
+.recorder-item-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.recorder-small {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-control);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font: 700 16px/1 var(--ui-font);
+  cursor: pointer;
+}
+
+.recorder-small:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.recorder-transcript summary,
+.recorder-saved > summary {
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.recorder-transcript p {
+  max-height: 40vh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.recorder-saved {
+  border-top: 1px solid var(--ui-line-soft);
+}
+
+.recorder-keep {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-control);
+}
+
+.recorder-keep legend {
+  padding: 0 4px;
+  font-weight: 800;
+}
+
+.recorder-keep label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.recorder-keep input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}

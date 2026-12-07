@@ -5,6 +5,7 @@
 //   - Summary of <account> (./muse-summary.tsx): on an account page that
 //     account, anywhere else the last account opened in this browser, with
 //     its name shown (./last-account.tsx).
+//   - Recorder (./recorder/Recorder.tsx) for this or the last account.
 //   - Plan my route (./route-planner.tsx) and Plan my week (app/routes).
 // Staff only (the same check as the header: cwRole in this browser, else
 // /api/session-role). Never on the login page, the TV board or the customer
@@ -15,6 +16,7 @@ import { usePathname } from "next/navigation";
 import { BigButton, Sheet } from "@/app/ui";
 import MuseSummary from "./muse-summary";
 import RoutePlannerSheet from "./route-planner";
+import RecorderSheet from "./recorder/Recorder";
 import { LAST_ACCOUNT_EVENT, readLastAccount, type LastAccount } from "./last-account";
 
 // Portals, the TV and the no-login links (check-in, porter, crew, portal preview) never show it.
@@ -25,7 +27,7 @@ export default function MuseFloat() {
   const pathname = usePathname() || "/";
   const [staff, setStaff] = useState(false);
   const [last, setLast] = useState<LastAccount | null>(null);
-  const [panel, setPanel] = useState<"none" | "muse" | "route">("none");
+  const [panel, setPanel] = useState<"none" | "muse" | "route" | "recorder">("none");
 
   // Staff? Re-checked on every page change (a login or logout is a page change).
   useEffect(() => {
@@ -52,10 +54,10 @@ export default function MuseFloat() {
     };
   }, [pathname]);
 
-  // A link in the panel (Plan my week) goes to another page: the panel closes.
+  // A link in the panel (Plan my week) goes to another page: the panel closes. The Recorder stays (it may be recording).
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPanel("none");
+    setPanel((now) => (now === "recorder" ? now : "none"));
   }, [pathname]);
 
   // The last account opened: read now, and again when an account page saves one.
@@ -92,6 +94,9 @@ export default function MuseFloat() {
       >
         <div className="muse-panel">
           {last ? <MuseSummary key={last.id} accountId={last.id} accountName={last.name} /> : null}
+          <BigButton kind="second" onClick={() => setPanel("recorder")}>
+            🎙 Recorder
+          </BigButton>
           <BigButton kind="second" onClick={() => setPanel("route")}>
             Plan my route
           </BigButton>
@@ -102,6 +107,7 @@ export default function MuseFloat() {
       </Sheet>
 
       <RoutePlannerSheet open={panel === "route"} onClose={() => setPanel("none")} />
+      <RecorderSheet open={panel === "recorder"} onClose={() => setPanel("none")} account={last ? { id: last.id, name: last.name } : null} />
     </>
   );
 }
