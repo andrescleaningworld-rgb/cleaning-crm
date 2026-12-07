@@ -190,7 +190,7 @@ export function isReadyToStart(facts: SetupFacts): boolean {
 }
 
 /** What a pin carries: its "X of Y done" and the badge. */
-export type SetupSummary = { done: number; total: number; ready: boolean };
+export type SetupSummary = { done: number; total: number; ready: boolean; /** Status Active and not in setup: the green "Active" badge (set by the Pin Board). */ active?: boolean };
 
 export function setupSummary(facts: SetupFacts): SetupSummary {
   const progress = setupProgress(facts);

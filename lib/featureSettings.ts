@@ -42,6 +42,7 @@ export type VisitTypesSetting = { active: string[]; inactive: string[] };
 export const DEFAULT_VISIT_TYPES = [
   "Routine Visit",
   "Complaint Follow-Up",
+  "Follow-up",
   "Quality Check",
   "Onboarding New Account",
   "Customer Request",

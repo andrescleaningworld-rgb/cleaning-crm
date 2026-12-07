@@ -18,7 +18,8 @@ import { getPinTypes, listPinnedRecords, noteItemId, pinRecord, pinSettingsReady
 import { notifyBoardSquare, paperOnBoard, toDoTextCoversSquare, type PaperNow } from "@/lib/pg/board-sms";
 import { flowsReady, syncAutoSteps } from "@/lib/pg/account-flow";
 import { CwNowTaskError, reopenTaskByPaper, syncLinkedTasks } from "@/lib/pg/cw-now-tasks";
-import { finishToDoOfPin, reassignToDoOfPin, reopenToDoOfPin } from "@/lib/pg/board-todos";
+import { finishToDoOfPin, paperToDoId, reassignToDoOfPin, reopenToDoOfPin } from "@/lib/pg/board-todos";
+import { afterToDoDone } from "@/lib/pg/flow-todo-links";
 import { finishProblemOfPin, reopenProblemOfPin, syncProblems, textNewProblems } from "@/lib/pg/board-problems";
 import {
   boardReady,
@@ -209,6 +210,8 @@ export async function POST(request: NextRequest) {
       if (body.on !== false) {
         const stop = await finishToDoOfPin(kind, itemId);
         if (stop) return refuse(stop, 409);
+        // An onboarding to-do linked to a new-account step: its step is done too (lib/pg/flow-todo-links.ts). Never throws.
+        if (paperToDoId(kind, itemId)) await afterToDoDone(paperToDoId(kind, itemId), by, new URL(request.url).origin);
         const stopProblem = await finishProblemOfPin(kind, itemId);
         if (stopProblem) return refuse(stopProblem, 409);
       }
@@ -232,6 +235,8 @@ export async function POST(request: NextRequest) {
       if (status === "done") {
         const stop = await finishToDoOfPin(kind, itemId);
         if (stop) return refuse(stop, 409);
+        // An onboarding to-do linked to a new-account step: its step is done too (lib/pg/flow-todo-links.ts). Never throws.
+        if (paperToDoId(kind, itemId)) await afterToDoDone(paperToDoId(kind, itemId), by, new URL(request.url).origin);
         const stopProblem = await finishProblemOfPin(kind, itemId);
         if (stopProblem) return refuse(stopProblem, 409);
       }

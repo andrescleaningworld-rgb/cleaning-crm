@@ -349,6 +349,29 @@ export async function POST(request: NextRequest) {
         ? body.action
         : "addToDo";
 
+    // New-account steps <-> onboarding to-dos (lib/pg/flow-todo-links.ts). Loaded when used:
+    // that module reaches back to this route (notifyManagerOfNewToDo) through lib/pg/flow-todos.ts.
+    const flowLinks = () => import("@/lib/pg/flow-todo-links");
+    const origin = new URL(request.url).origin;
+    /** A to-do marked Done: its step is done too when it was that step's last open to-do. Never throws. */
+    const stepFollows = async (toDoId: string, status: unknown) => {
+      if (String(status ?? "").trim().toLowerCase() !== "done") return;
+      await (await flowLinks()).afterToDoDone(toDoId, actor?.name || "Staff", origin);
+    };
+    /** "Which step?" on a New Account Onboarding to-do (migration 110): linked when its account is still setting up. Never throws. */
+    const linkSteps = async (ids: string[], accountIds: string[], taskType: string) => {
+      const flowStep = typeof body.flowStep === "string" ? body.flowStep.trim() : "";
+      if (!flowStep) return;
+      try {
+        const links = await flowLinks();
+        if (taskType !== links.ONBOARDING_TYPE) return;
+        const open = await links.openFlowSteps();
+        for (const [index, id] of ids.entries()) if (id && open[accountIds[index] ?? ""]) await links.setToDoStep(id, flowStep);
+      } catch (error) {
+        console.error("[to-do] step link:", error instanceof Error ? error.message : error);
+      }
+    };
+
     if (action === "addToDo") {
       const input: ToDoCalendarInput = {
         dueDate: String(body.dueDate ?? ""),
@@ -381,6 +404,8 @@ export async function POST(request: NextRequest) {
       });
 
       after(() => notifyManagerOfNewToDo(id, input, new URL(request.url).origin));
+
+      await linkSteps([id], [typeof body.accountId === "string" ? body.accountId : ""], input.taskType);
 
       await logToDoActivity({ action: "create", entityId: id });
 
@@ -448,6 +473,7 @@ export async function POST(request: NextRequest) {
           calendarSyncFailed: calendarResults[index].failed,
         }))
       );
+      await linkSteps(ids, accountIds, shared.taskType);
 
       after(() =>
         notifyManagerOfToDoBatch(
@@ -496,6 +522,7 @@ export async function POST(request: NextRequest) {
       }
 
       await logToDoActivity({ action: "update", entityId: toDoId, detail: `status -> ${status}` });
+      await stepFollows(toDoId, status);
 
       return NextResponse.json({ success: true, calendarSyncFailed });
     }
@@ -565,6 +592,7 @@ export async function POST(request: NextRequest) {
       }
 
       await logToDoActivity({ action: "update", entityId: toDoId });
+      await stepFollows(toDoId, body.status);
 
       return NextResponse.json({ success: true, calendarSyncFailed });
     }
@@ -652,6 +680,7 @@ export async function POST(request: NextRequest) {
       }
 
       await logToDoActivity({ action: "update", detail: `${found.length} to-dos updated` });
+      for (const r of found) await stepFollows(r.toDoId, edits.status);
 
       return NextResponse.json({
         success: true,

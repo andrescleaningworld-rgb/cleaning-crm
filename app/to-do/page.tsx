@@ -23,6 +23,7 @@ import {
 import { OLD_TO_DO_DAYS, daysSinceMade, isOldOpenToDo, isToDoDoneThisWeek } from "@/lib/toDoWeek";
 import { managerMatches } from "@/lib/managerNames";
 import { loadManagerNames } from "../components/manager-options";
+import FlowStepField from "@/app/components/flow-step-field";
 
 // Shape returned by GET /api/to-do/[id]/sms-status — mirrors lib/googleSheets.ts's
 // SmsLogEntry closely enough for badge rendering without importing a server-only type.
@@ -813,6 +814,8 @@ export default function ToDoPage() {
   const [managers, setManagers] = useState<string[]>([]);
   const [loadingManagers, setLoadingManagers] = useState(true);
   const [form, setForm] = useState<ToDoForm>(emptyForm);
+  // "Which step?" for a New Account Onboarding to-do (app/components/flow-step-field.tsx).
+  const [flowStep, setFlowStep] = useState("");
   // "Pin to board" on the New To-Do form: starts as Settings says, in the square of whoever it is assigned to.
   const { info: pinInfo, reload: reloadPins } = usePinInfo();
   const [pinPicked, setPinPicked] = useState<PinChoice | null>(null);
@@ -1118,6 +1121,7 @@ export default function ToDoPage() {
         accountNames,
         accountIds,
         groupId,
+        flowStep,
       }),
     });
 
@@ -1970,6 +1974,16 @@ export default function ToDoPage() {
                 ))}
               </select>
             </div>
+
+            <FlowStepField
+              accountId={(() => {
+                const match = selectedAccounts.length === 1 ? accounts.find((account) => getAccountName(account) === selectedAccounts[0]) : undefined;
+                return match ? getAccountId(match) : "";
+              })()}
+              taskType={form.taskType}
+              value={flowStep}
+              onChange={setFlowStep}
+            />
 
             <div>
               <label className="ui-label">Priority</label>

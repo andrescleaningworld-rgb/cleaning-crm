@@ -14,6 +14,14 @@
 // POST { action: "subNo", accountId }       step 3 from the office: the sub said no, back to step 2
 // POST { action: "startDate", accountId, startDate }                 step 7
 // POST { action: "followUp", accountId, note }                       step 8
+// GET  ?stepsFor=<accountId>               the to-do forms' "Which step?" (empty when not setting up, or before migration 110)
+// GET  ?followUpVisits=<accountId>          step 8: visits (and Bouncie stops) since the start date
+// POST { action: "followUpVisit", accountId, visitId }   step 8 by the visit just logged (Log follow-up visit)
+// POST { action: "followUpFromVisit", accountId, visitId }  step 8 by an earlier visit ("Visited on <date>")
+// POST { action: "followUpPhone", accountId, note }      step 8 by phone; the note also goes to Updates (no email)
+// GET  ?cleanup=1                           owner: accounts stuck at step 8 + onboarding to-dos to close (nothing changes)
+// POST { action: "markLive", ids }          owner: the cleanup's "Mark selected live"
+// POST { action: "closeToDos", ids }        owner: the cleanup's "Close selected"
 // POST { action: "note", accountId, note }  why the current step is stuck
 // POST { action: "schedule", accountId, step: "survey" | "walkthrough", date, time }
 //      the day and time of the site survey / walkthrough: its to-do, on the calendar (lib/pg/flow-todos.ts)
@@ -48,6 +56,7 @@ import {
 } from "@/lib/pg/account-flow";
 import { isFlowStep } from "@/lib/accountFlow";
 import { FlowScheduleError, flowSchedule, scheduleFlowStep, syncFlowToDos } from "@/lib/pg/flow-todos";
+import { closeLinkedToDos, closeToDos, followUpByPhone, followUpByVisit, followUpFromVisit, followUpVisits, flowStepReady, LINKABLE_STEPS, markLive, onboardingToDosToClose, openFlowSteps, stuckAtFollowUp } from "@/lib/pg/flow-todo-links";
 
 const clean = (value: unknown) => String(value ?? "").trim();
 const refuse = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status });
@@ -61,6 +70,20 @@ export async function GET(request: NextRequest) {
       const identity = await getAdminIdentity(request);
       await syncAutoSteps().catch((error) => console.error("[account-flow list] sync:", error instanceof Error ? error.message : error));
       return NextResponse.json({ success: true, ready: true, flows: await listOpenFlows(clean(identity?.name)) }, noStore);
+    }
+    // The to-do forms' "Which step?": the steps a New Account Onboarding to-do can belong to, while the account is setting up.
+    const stepsFor = clean(request.nextUrl.searchParams.get("stepsFor"));
+    if (stepsFor) {
+      const step = (await flowStepReady()) ? (await openFlowSteps())[stepsFor] ?? null : null;
+      return NextResponse.json({ success: true, ready: true, step, steps: step ? LINKABLE_STEPS : [] }, noStore);
+    }
+    const visitsFor = clean(request.nextUrl.searchParams.get("followUpVisits"));
+    if (visitsFor) return NextResponse.json({ success: true, ready: true, visits: await followUpVisits(visitsFor) }, noStore);
+    if (request.nextUrl.searchParams.get("cleanup") === "1") {
+      const identity = await getAdminIdentity(request);
+      if (identity?.role !== "owner") return refuse("Only the owner can see this.", 403);
+      const [stuck, toDos] = await Promise.all([stuckAtFollowUp(), onboardingToDosToClose()]);
+      return NextResponse.json({ success: true, ready: true, stuck, toDos }, noStore);
     }
     const accountId = clean(request.nextUrl.searchParams.get("accountId"));
     if (!accountId) return refuse("accountId is required.");
@@ -84,7 +107,11 @@ export async function POST(request: NextRequest) {
     const accountId = clean(body.accountId);
     const origin = new URL(request.url).origin;
     // The step to-dos follow each change (never fails the step; see lib/pg/flow-todos.ts).
-    const followToDos = (reopen = false) => syncFlowToDos(accountId, { origin, reopen });
+    // Then the hand-linked onboarding to-dos of a done step (all of them once Live) close too (lib/pg/flow-todo-links.ts).
+    const followToDos = async (reopen = false) => {
+      await syncFlowToDos(accountId, { origin, reopen });
+      await closeLinkedToDos(accountId);
+    };
 
     if (action === "schedule") {
       const step = clean(body.step);
@@ -215,6 +242,33 @@ export async function POST(request: NextRequest) {
       await followToDos();
       await invalidateAccountLists();
       return NextResponse.json({ success: true });
+    }
+
+    if (action === "followUpVisit" || action === "followUpFromVisit") {
+      const visitId = clean(body.visitId);
+      if (!visitId) return refuse("Which visit?");
+      if (action === "followUpVisit") await followUpByVisit(accountId, visitId, by, origin);
+      else await followUpFromVisit(accountId, visitId, by, origin);
+      await invalidateAccountLists();
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === "followUpPhone") {
+      await followUpByPhone(accountId, clean(body.note), by, origin);
+      await invalidateAccountLists();
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === "markLive" || action === "closeToDos") {
+      if (identity.role !== "owner") return refuse("Only the owner can do this.", 403);
+      const ids = (Array.isArray(body.ids) ? body.ids : []).map(clean).filter(Boolean).slice(0, 200);
+      if (ids.length === 0) return refuse("Tick at least one.");
+      if (action === "markLive") {
+        const result = await markLive(ids, by);
+        await invalidateAccountLists();
+        return NextResponse.json({ success: true, ...result });
+      }
+      return NextResponse.json({ success: true, closed: await closeToDos(ids) });
     }
 
     if (action === "note") {

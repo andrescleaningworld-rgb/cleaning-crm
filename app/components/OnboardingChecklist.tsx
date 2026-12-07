@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import SubPayFields from "./sub-pay-fields";
-import ReadyBadge from "./ready-badge";
+import ReadyBadge, { ActiveBadge, useAccountBadge } from "./ready-badge";
 import ScheduleEditor from "./schedule-editor";
 import { pickGroup, saveSchedule, useAccountSchedule, type StoredScheduleRow } from "./account-schedule";
 import { afterFrequencyChange, perCleaningText } from "@/lib/frequency";
@@ -223,7 +223,7 @@ export function SetupButton({ accountId, onOpen, refreshKey = 0 }: { accountId: 
   );
 }
 
-/** The account page banner's gold "Ready to start": only while it is true. */
+/** The account page banner: gold "Ready to start" while ready in setup; green "Active" once the account is Active. */
 export function SetupReadyBadge({ accountId, refreshKey = 0 }: { accountId: string; refreshKey?: number }) {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -239,11 +239,9 @@ export function SetupReadyBadge({ accountId, refreshKey = 0 }: { accountId: stri
       alive = false;
     };
   }, [accountId, refreshKey]);
-  return ready ? (
-    <div style={{ marginBottom: 8 }}>
-      <ReadyBadge size="banner" />
-    </div>
-  ) : null;
+  const listed = useAccountBadge(ready ? "" : accountId, refreshKey);
+  if (!ready && listed !== "active") return null;
+  return <div style={{ marginBottom: 8 }}>{ready ? <ReadyBadge size="banner" /> : <ActiveBadge size="banner" />}</div>;
 }
 
 /* ---------- the wizard ---------- */

@@ -57,7 +57,7 @@ import { STATUS_LABEL, type CleaningStatus } from "@/lib/cleanings";
 import { EVENT_ICON, type OfficeEventKind } from "@/lib/officeEvents";
 import { MOTTO } from "@/app/ui/words";
 import PizzaTracker from "@/app/components/pizza-tracker";
-import ReadyBadge from "@/app/components/ready-badge";
+import { AccountBadge } from "@/app/components/ready-badge";
 import SmsCreditBanner from "@/app/components/sms-credit-banner";
 import type { SmsCredit } from "@/lib/pg/sms-credit";
 import type { VisitsWeek } from "@/lib/pg/visits-week";
@@ -883,7 +883,7 @@ export default function TvClient({ token, onDenied }: { token: string; onDenied?
           </p>
         ) : null}
         {/* Gold "Ready to start": big enough to read from across the room. */}
-        {paper.setup?.ready ? <ReadyBadge size="tv" /> : null}
+        {paper.setup ? <AccountBadge accountId={paper.accountId || paper.itemId} known={paper.setup} size="tv" /> : null}
         {paper.flow ? <PizzaTracker view={paper.flow} size="pin" /> : null}
         {overdue || stuck ? <span className={styles.lateCorner} aria-hidden="true" /> : null}
       </div>

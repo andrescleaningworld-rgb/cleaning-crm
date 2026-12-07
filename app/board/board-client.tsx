@@ -32,11 +32,12 @@ import PinStatusBox from "./pin-status";
 import AccountLink from "../components/AccountLink";
 import PizzaTracker, { type TrackerActions } from "../components/pizza-tracker";
 import { COMPLAINT_STEPS } from "@/lib/complaintSteps";
+import FollowUpBox from "../components/follow-up-box";
 import { FLOW_NEEDS_INPUT, StuckNote, flowStepsText, saveFlowStep } from "../components/account-flow";
 import { FLOW_STEPS, previewStepChange, type FlowStep, type FlowView } from "@/lib/accountFlow";
 import { SetupButton } from "../components/OnboardingChecklist";
 import OnboardingWizardModal from "../components/OnboardingWizardModal";
-import ReadyBadge from "../components/ready-badge";
+import { AccountBadge } from "../components/ready-badge";
 import AccountPickerField, { type PickedAccount } from "../components/AccountPickerField";
 import MarkateCheckNow from "../components/MarkateCheckNow";
 import { enterFullScreen } from "./full-screen";
@@ -530,7 +531,7 @@ export default function BoardClient({ startTab, phoneOpensMine = false }: { star
             {/* A new account: the gold "Ready to start", and the button to its setup wizard ("Setup wizard · X of Y"). */}
             {open.kind === "account" ? (
               <>
-                {open.setup?.ready ? <ReadyBadge size="panel" /> : null}
+                {open.setup ? <AccountBadge accountId={open.accountId || open.itemId} known={open.setup} size="panel" /> : null}
                 <SetupButton
                   key={open.accountId || open.itemId}
                   accountId={open.accountId || open.itemId}
@@ -554,6 +555,9 @@ export default function BoardClient({ startTab, phoneOpensMine = false }: { star
               <>
                 <p className="ui-strong">{flowStepsText(open.flow)}</p>
                 <FlowSteps key={`${open.kind}:${open.itemId}`} paper={open} onToggle={toggleFlowStep} />
+                {open.flow.step === "followUp" ? (
+                  <FollowUpBox accountId={open.accountId || open.itemId} accountName={open.accountName || ""} dueDate={open.flow.dueDate} returnTo="/board" onDone={() => { setOpenKey(""); void load(); }} />
+                ) : null}
                 {open.flow.step !== "live" ? <StuckNote accountId={open.accountId || open.itemId} view={open.flow} onSaved={() => void load()} /> : null}
               </>
             ) : null}

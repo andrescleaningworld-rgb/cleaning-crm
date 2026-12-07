@@ -688,10 +688,15 @@ async function withSetup(papers: Paper[]): Promise<Paper[]> {
     const ids = accounts.map((paper) => paper.accountId || paper.itemId);
     const flows = new Map(accounts.filter((paper) => paper.flow).map((paper) => [paper.accountId || paper.itemId, { step: paper.flow!.step, done: paper.flow!.done }]));
     const summaries = await setupSummariesFor(ids, flows);
+    // The green "Active" badge: status Active and no steps still in setup.
+    const activeRows = (await getSql().query(`SELECT id FROM accounts WHERE id = ANY($1::text[]) AND status_key = 'active'`, [ids]).catch(() => [])) as { id: string }[];
+    const active = new Set(activeRows.map((row) => row.id));
     return papers.map((paper) => {
-      const summary = paper.kind === "account" ? summaries.get(paper.accountId || paper.itemId) : undefined;
+      const id = paper.accountId || paper.itemId;
+      const summary = paper.kind === "account" ? summaries.get(id) : undefined;
       if (!summary) return paper;
-      return { ...paper, setup: summary, progress: paper.flow ? null : { done: summary.done, total: summary.total } };
+      const isActive = active.has(id) && (!paper.flow || paper.flow.step === "live");
+      return { ...paper, setup: { ...summary, ready: summary.ready && !isActive, active: isActive }, progress: paper.flow ? null : { done: summary.done, total: summary.total } };
     });
   } catch (error) {
     console.error("[board] setup counts:", error instanceof Error ? error.message : error);

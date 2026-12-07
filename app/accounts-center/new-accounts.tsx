@@ -11,18 +11,16 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { AddButton, BigButton, Counts, EmptyState, ErrorBox, PullToRefresh, Screen, SkeletonList, StatusPill, Tips, showToast } from "@/app/ui";
 import PizzaTracker from "../components/pizza-tracker";
-import ReadyBadge, { useReadyToStart } from "../components/ready-badge";
+import { AccountBadge } from "../components/ready-badge";
 import FromMarkate from "./from-markate";
+import OnboardingCleanup from "./onboarding-cleanup";
+import FollowUpBox from "../components/follow-up-box";
 import { FLOW_STEPS, type FlowView } from "@/lib/accountFlow";
 
 type OpenFlow = { accountId: string; accountName: string; manager: string; view: FlowView; mine: boolean };
 
 const STEPS = FLOW_STEPS.length - 1;
 
-/** The gold "Ready to start" on a card, while that account is ready and not live yet. */
-function CardReadyBadge({ accountId }: { accountId: string }) {
-  return useReadyToStart(accountId) ? <ReadyBadge size="inline" /> : null;
-}
 
 export default function NewAccountsBoard() {
   const [state, setState] = useState<"loading" | "ready" | "off" | "failed">("loading");
@@ -109,7 +107,7 @@ export default function NewAccountsBoard() {
                       <Link href={`/accounts/${encodeURIComponent(flow.accountId)}`} className={`ui-acct ui-acct-link ${flow.view.red ? "ui-acct-problem" : ""}`.trim()}>
                         <span className="ui-acct-name">{flow.accountName || flow.accountId}</span>
                         <span className="ui-actions-row">
-                          <CardReadyBadge accountId={flow.accountId} />
+                          <AccountBadge accountId={flow.accountId} />
                           <StatusPill kind={flow.view.red ? "needs-you" : "waiting"}>
                             {flow.view.red ? "Late · " : ""}Step {flow.view.index + 1} of {STEPS}
                           </StatusPill>
@@ -122,12 +120,16 @@ export default function NewAccountsBoard() {
                         <span className="ui-acct-line">{flow.manager ? `Manager: ${flow.manager}` : "No manager yet"}</span>
                         {flow.view.stuckNote ? <span className="ui-acct-line ui-clamp">Stuck: {flow.view.stuckNote}</span> : null}
                       </Link>
+                      {/* Step 8: the quick ways to finish it (outside the card link, so the buttons work). */}
+                      {flow.view.step === "followUp" ? <FollowUpBox accountId={flow.accountId} accountName={flow.accountName} onDone={() => void load()} /> : null}
                     </li>
                   );
                 })}
               </ul>
             )}
           </div>
+
+          <OnboardingCleanup onChanged={() => void load()} />
 
           <div className="ui-more-actions">
             <BigButton kind="second" href="/help/how-it-works">

@@ -63,7 +63,12 @@ function NewVisitPageContent() {
   const reviewVisitId = clean(searchParams.get("review"));
   const dateParam = clean(searchParams.get("date"));
   const dateFromUrl = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : "";
-  const driverFromUrl = reviewVisitId ? clean(searchParams.get("manager")) : "";
+  // "Log follow-up visit" on a new account's step 8 (app/components/follow-up-box.tsx): type
+  // Follow-up, the logged-in manager, and after Save the visit finishes step 8 (the account goes live).
+  const followUpStep = !reviewVisitId && searchParams.get("followUp") === "1";
+  const driverFromUrl = reviewVisitId || followUpStep ? clean(searchParams.get("manager")) : "";
+  // The account's manager never replaces the driver of a vehicle stop or the person logging the follow-up.
+  const keepManager = Boolean(reviewVisitId) || (followUpStep && Boolean(driverFromUrl));
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
@@ -79,7 +84,7 @@ function NewVisitPageContent() {
   const managerList = useManagerNames();
   const manager = managerList.names.includes(rawManager) ? rawManager : pickManager(rawManager, managerList.names) || rawManager;
   const [subcontractor, setSubcontractor] = useState("");
-  const [visitType, setVisitType] = useState("Routine Visit");
+  const [visitType, setVisitType] = useState(followUpStep ? "Follow-up" : "Routine Visit");
   // Settings -> Visit Types.
   const visitTypeOptions = useVisitTypes(visitType);
   const [condition, setCondition] = useState("8");
@@ -96,7 +101,7 @@ function NewVisitPageContent() {
   const [error, setError] = useState("");
   // Unsaved typing is kept on this computer until Save (app/components/form-draft.tsx).
   const draft = useFormDraft(
-    reviewVisitId ? `review-visit:${reviewVisitId}` : `new-visit:${accountIdFromUrl || accountFromUrl}`,
+    reviewVisitId ? `review-visit:${reviewVisitId}` : `${followUpStep ? "follow-up-visit" : "new-visit"}:${accountIdFromUrl || accountFromUrl}`,
     { date, accountName, accountId, rawManager, subcontractor, visitType, condition, followUpNeeded, followUpDate, notes, pinPicked },
     {
       ready: !loadingAccounts,
@@ -159,7 +164,7 @@ function NewVisitPageContent() {
           if (matchingAccount) {
             setAccountName(clean(matchingAccount.accountName));
             setAccountId(clean(matchingAccount.accountId) || clean(matchingAccount.id));
-            if (!reviewVisitId) setManager(clean(matchingAccount.manager));
+            if (!keepManager) setManager(clean(matchingAccount.manager));
             setSubcontractor(clean(matchingAccount.subcontractor));
           }
         }
@@ -173,7 +178,7 @@ function NewVisitPageContent() {
     }
 
     loadAccounts();
-  }, [accountFromUrl, accountIdFromUrl, reviewVisitId]);
+  }, [accountFromUrl, accountIdFromUrl, keepManager]);
 
   const selectedAccount = useMemo(() => {
     return (
@@ -185,9 +190,9 @@ function NewVisitPageContent() {
   useEffect(() => {
     if (!selectedAccount) return;
 
-    if (!reviewVisitId) setManager(clean(selectedAccount.manager));
+    if (!keepManager) setManager(clean(selectedAccount.manager));
     setSubcontractor(clean(selectedAccount.subcontractor));
-  }, [selectedAccount, reviewVisitId]);
+  }, [selectedAccount, keepManager]);
 
   async function handleSubmit(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -242,12 +247,25 @@ function NewVisitPageContent() {
       draft.clear();
       await pinAfterSave(pinInfo, "visit", pinChoice, { recordId: clean(data.id), title: [visitType, accountName].filter(Boolean).join(" · "), accountName });
 
-      setMessage(data.message || "Visit saved successfully.");
+      // Step 8: this visit is the follow-up. The visit is kept even if this part fails
+      // (the account page then offers "Visited on <date> — mark follow-up done?").
+      let stepNote = "";
+      if (followUpStep && accountId) {
+        const finish = await fetch("/api/account-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "followUpVisit", accountId, visitId: clean(data.id) }),
+        }).catch(() => null);
+        const result = finish ? ((await finish.json().catch(() => ({}))) as { success?: boolean; error?: string }) : {};
+        stepNote = result.success ? " Follow-up done: the account is live ✓" : ` The visit is saved, but the follow-up step did not finish (${result.error || "no signal"}). Open the account and tap the visit to finish it.`;
+      }
+
+      setMessage((data.message || "Visit saved successfully.") + stepNote);
 
       setTimeout(() => {
         router.push(returnTo || "/visits");
         router.refresh();
-      }, 700);
+      }, stepNote && !stepNote.includes("live ✓") ? 4000 : 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error saving visit.");
     } finally {

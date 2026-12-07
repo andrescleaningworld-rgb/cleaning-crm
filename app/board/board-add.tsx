@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 import AccountPickerField, { type PickedAccount } from "@/app/components/AccountPickerField";
 import { BigButton, CHEER, Field, SelectField, Sheet, TextAreaField, showToast } from "@/app/ui";
 import type { BoardManager } from "@/lib/board";
+import FlowStepField from "../components/flow-step-field";
 
 export type AddTarget =
   | { kind: "todo"; manager: BoardManager }
@@ -49,6 +50,7 @@ export default function AddToBoxSheet({ target, me, onClose, onAdded }: { target
   const [opening, setOpening] = useState(0);
   const [title, setTitle] = useState("");
   const [type, setType] = useState("");
+  const [flowStep, setFlowStep] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -87,6 +89,7 @@ export default function AddToBoxSheet({ target, me, onClose, onAdded }: { target
           why: title.trim(),
           notes: notes.trim(),
           status: "Open",
+          flowStep,
         });
         const id = Array.isArray(data.ids) ? String(data.ids[0] ?? "") : "";
         if (!id) throw new Error("The to-do was saved, but it could not be pinned. Find it on the To-Do page.");
@@ -145,6 +148,7 @@ export default function AddToBoxSheet({ target, me, onClose, onAdded }: { target
                 </option>
               ))}
             </SelectField>
+            <FlowStepField accountId={account?.id ?? ""} taskType={type} value={flowStep} onChange={setFlowStep} />
             <Field label="Due date" type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
             <TextAreaField label="Note (optional)" rows={2} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} />
           </>

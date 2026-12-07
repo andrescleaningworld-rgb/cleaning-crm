@@ -12,7 +12,7 @@ import { SHARED_SQUARES, countedPapers, flowStepLine, paperLabel, daysLabel, day
 import PizzaTracker from "@/app/components/pizza-tracker";
 import { COMPLAINT_STEPS } from "@/lib/complaintSteps";
 import { cwNowStepsLine } from "@/lib/cwNowTasks";
-import ReadyBadge from "@/app/components/ready-badge";
+import { AccountBadge } from "@/app/components/ready-badge";
 import AccountLink from "@/app/components/AccountLink";
 import { ResponseClock } from "@/app/components/response-clock";
 import styles from "./board.module.css";
@@ -60,7 +60,8 @@ export function PaperFace({ paper, settings, tv = false, now, handedTo = "" }: {
         </>
       ) : null}
       {/* Gold "Ready to start" (lib/setupWizard.ts), until the account goes Live. */}
-      {paper.setup?.ready ? <ReadyBadge size={tv ? "tv" : "pin"} /> : null}
+      {/* A new-account pin: gold while ready in setup, green "Active" once live (Done tray). */}
+      {paper.setup ? <AccountBadge accountId={paper.accountId || paper.itemId} known={paper.setup} size={tv ? "tv" : "pin"} /> : null}
       {/* A new account in the 8-step flow: its pizza tracker, on the board and on the TV. */}
       {paper.flow ? <PizzaTracker view={paper.flow} size="pin" /> : null}
       {/* A complaint: its 5-step tracker (Received → Sent to team → Team on it → Ready to review → Fixed), with who it waits on. */}

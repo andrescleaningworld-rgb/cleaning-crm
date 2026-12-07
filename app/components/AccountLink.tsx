@@ -13,7 +13,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import ReadyBadge, { useReadyToStart } from "./ready-badge";
+import ReadyBadge, { ActiveBadge, useAccountBadge } from "./ready-badge";
 
 type AccountRow = { accountId?: string | number; id?: string | number; accountName?: string };
 type AccountsResponse = { success?: boolean; accounts?: AccountRow[]; data?: AccountRow[] };
@@ -100,7 +100,7 @@ export default function AccountLink({
   className?: string;
   /** Set when the name sits inside another link or a button: only the name opens the account. */
   nested?: boolean;
-  /** The gold "Ready to start" after the name, while the new account is ready and not live yet. Off where the screen shows its own (the Pin Board). */
+  /** The badge after the name: gold "Ready to start" while in setup, green "Active" once Active. Off where the screen shows its own (the Pin Board). */
   badge?: boolean;
   children?: ReactNode;
 }) {
@@ -109,7 +109,8 @@ export default function AccountLink({
   const trusted = known && Boolean(givenId);
   const checkedId = useCheckedAccountId(givenId, name ?? "", trusted);
   const id = trusted ? givenId : checkedId;
-  const ready = useReadyToStart(badge ? id : "");
+  // Gold "Ready to start" while in setup; green "Active" once the account is Active.
+  const shown = useAccountBadge(badge ? id : "");
   const text = children ?? name;
 
   if (!id) return <>{text}</>;
@@ -143,10 +144,10 @@ export default function AccountLink({
     );
   }
 
-  if (!ready) return link;
+  if (!shown) return link;
   return (
     <>
-      {link} <ReadyBadge size="inline" />
+      {link} {shown === "ready" ? <ReadyBadge size="inline" /> : <ActiveBadge size="inline" />}
     </>
   );
 }

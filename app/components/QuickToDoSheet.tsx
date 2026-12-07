@@ -4,11 +4,12 @@
 // request as the quick to-do on the Accounts list (app/accounts/page.tsx):
 // POST /api/to-do { action: "addToDos" } with one account.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BigButton, CHEER, ErrorBox, Field, SelectField, Sheet, TextAreaField, showToast } from "@/app/ui";
 import { PinSwitch, pinAfterSave, startingPin, usePinInfo, type PinChoice } from "./pin-to-board";
 import { loadManagerNames } from "./manager-options";
 import { pickManager } from "@/lib/managerNames";
+import FlowStepField from "./flow-step-field";
 
 const TASK_TYPES = [
   "Visit",
@@ -21,7 +22,7 @@ const TASK_TYPES = [
   "Other",
 ];
 
-const EMPTY_FORM = { assignedTo: "", taskType: "Visit", dueDate: "", why: "", notes: "" };
+const EMPTY_FORM = { assignedTo: "", taskType: "Visit", flowStep: "", dueDate: "", why: "", notes: "" };
 
 export default function QuickToDoSheet({
   open,
@@ -45,6 +46,7 @@ export default function QuickToDoSheet({
   const { info: pinInfo } = usePinInfo();
   const [pinPicked, setPinPicked] = useState<PinChoice | null>(null);
   const pinChoice = pinPicked ?? startingPin(pinInfo, "todo", form.assignedTo);
+  const setFlowStep = useCallback((flowStep: string) => setForm((f) => ({ ...f, flowStep })), []);
 
   useEffect(() => {
     if (!open) return;
@@ -88,6 +90,7 @@ export default function QuickToDoSheet({
           why: form.why,
           notes: form.notes,
           status: "Open",
+          flowStep: form.flowStep,
         }),
       });
       const data = (await response.json().catch(() => ({}))) as { success?: boolean; message?: string; calendarSyncFailed?: boolean; ids?: string[] };
@@ -133,6 +136,7 @@ export default function QuickToDoSheet({
           </option>
         ))}
       </SelectField>
+      <FlowStepField accountId={accountId} taskType={form.taskType} value={form.flowStep} onChange={setFlowStep} disabled={saving} />
       <Field label="Due date" type="date" optional value={form.dueDate} onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))} disabled={saving} />
       <Field
         label="Why"

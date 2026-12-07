@@ -23,6 +23,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, ErrorBox, Field, SelectField, Sheet, TextAreaField, friendlyDate, showToast } from "@/app/ui";
+import FollowUpBox from "./follow-up-box";
 import PizzaTracker, { type TrackerActions } from "./pizza-tracker";
 import { SetupButton } from "./OnboardingChecklist";
 import PlusMinus from "./plus-minus";
@@ -66,7 +67,7 @@ export async function saveFlowStep(accountId: string, step: FlowStep, done: bool
 }
 
 /** When it is the current step, these need more than a tap: a start date (step 7) or a note (step 8, which makes the account live). */
-export const FLOW_NEEDS_INPUT: Partial<Record<FlowStep, string>> = { startDate: "needs a date: Open full details", followUp: "needs a note: Open full details" };
+export const FLOW_NEEDS_INPUT: Partial<Record<FlowStep, string>> = { startDate: "needs a date: Open full details", followUp: "use the step 8 buttons below" };
 
 export default function AccountFlowPanel({
   accountId,
@@ -86,7 +87,6 @@ export default function AccountFlowPanel({
   const [error, setError] = useState("");
   const [picking, setPicking] = useState(false);
   const [startDate, setStartDate] = useState("");
-  const [followNote, setFollowNote] = useState("");
 
   const load = useCallback(async () => {
     if (!accountId) return;
@@ -231,22 +231,7 @@ export default function AccountFlowPanel({
             </>
           ) : null}
 
-          {view.step === "followUp" ? (
-            <>
-              <p className="ui-card-text">
-                Call the customer after the first cleaning{view.dueDate ? ` (due ${friendlyDate(view.dueDate)})` : ""}. How did it go?
-              </p>
-              <TextAreaField label="Note" rows={3} value={followNote} onChange={(event) => setFollowNote(event.target.value)} disabled={busy} />
-              <BigButton
-                busy={busy}
-                busyLabel="Saving…"
-                disabled={!followNote.trim()}
-                onClick={() => void act({ action: "followUp", note: followNote }, "The account is live ✓").then((ok) => ok && setFollowNote(""))}
-              >
-                Done: account is live
-              </BigButton>
-            </>
-          ) : null}
+          {view.step === "followUp" ? <FollowUpBox accountId={accountId} accountName={flow.accountName} dueDate={view.dueDate} onDone={() => void load()} /> : null}
 
           {view.step === "live" ? <p className="ui-card-text">Every step is done. The account is Active.</p> : null}
 

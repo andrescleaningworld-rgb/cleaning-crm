@@ -176,6 +176,22 @@ export async function readyToStartAccountIds(): Promise<string[]> {
   return [...summaries].filter(([, summary]) => summary.ready).map(([id]) => id);
 }
 
+/**
+ * Every Active account that is not still setting up: the green "Active" badge
+ * (app/components/ready-badge.tsx). An account with new-account steps shows it
+ * only once those reached Live; the gold "Ready to start" is for setup only.
+ */
+export async function activeAccountIds(): Promise<string[]> {
+  if (!accountsOnPostgres()) return [];
+  const flows = await tableHas("account_flows");
+  const rows = (await getSql().query(
+    `SELECT a.id FROM accounts a
+     WHERE a.status_key = 'active' AND NOT a.is_test AND (to_jsonb(a)->>'deleted_at') IS NULL
+     ${flows ? "AND NOT EXISTS (SELECT 1 FROM account_flows f WHERE f.account_id = a.id AND f.step <> 'live')" : ""}`
+  )) as { id: string }[];
+  return rows.map((row) => row.id);
+}
+
 export async function setupSummariesFor(accountIds: string[], flows?: Map<string, FlowState>): Promise<Map<string, SetupSummary>> {
   const facts = await setupFactsFor(accountIds, flows);
   return new Map([...facts].map(([id, each]) => [id, setupSummary(each)]));
