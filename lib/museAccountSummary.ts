@@ -98,7 +98,8 @@ export async function museAccountSummary(accountId: string): Promise<AccountAtte
     if (!id) return null;
     const facts = await accountFacts(id);
     if (!facts) return null;
-    const result = await museStructured({ label: "account summary", schema: AccountAttentionSchema, system: SYSTEM, content: facts });
+    // Low thinking: Safety Kleen test Dec 7 2026, same quality as the default "high", 4.3 s / 858 output tokens instead of 10.3 s / 1,826.
+    const result = await museStructured({ label: "account summary", schema: AccountAttentionSchema, system: SYSTEM, content: facts, effort: "low" });
     if (!result) return null;
     const nextActions = result.nextActions.map((action) => clip(action, 300)).filter(Boolean).slice(0, 3);
     return { whyAttention: clip(result.whyAttention, 600), whatHappenedLast: clip(result.whatHappenedLast, 600), nextActions };

@@ -30,7 +30,9 @@ export const MUSE_BASE_URL = "https://api.meta.ai";
 // shows it for this account and a test call on /v1/messages works.
 export const MUSE_MODEL = "muse-spark-1.3";
 
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 30_000;
+
+export type MuseEffort = "low" | "medium" | "high" | "xhigh";
 
 /** The Muse client, or null when MODEL_API_KEY is not set. */
 export function museClient(): Anthropic | null {
@@ -63,6 +65,11 @@ function jsonIn(text: string): unknown {
  * One Muse answer in the given shape (a Zod object schema), or null. Never
  * throws. `label` names the caller in the log line; the prompt and the
  * answer are never logged.
+ *
+ * effort: how hard Muse thinks first (Meta's Messages docs, Reasoning:
+ * thinking {type:"adaptive"} + output_config.effort low | medium | high |
+ * xhigh). Left out, Muse Spark thinks at "high". Thinking cannot be turned
+ * off (type "disabled" is a 400), and thinking tokens are billed as output.
  */
 export async function museStructured<T extends z.ZodType>(input: {
   label: string;
@@ -70,6 +77,7 @@ export async function museStructured<T extends z.ZodType>(input: {
   system: string;
   content: string;
   maxTokens?: number;
+  effort?: MuseEffort;
 }): Promise<z.infer<T> | null> {
   const client = museClient();
   if (!client) return null;
@@ -78,9 +86,10 @@ export async function museStructured<T extends z.ZodType>(input: {
     const message = await client.messages.create(
       {
         model: MUSE_MODEL,
-        max_tokens: input.maxTokens ?? 2048,
+        max_tokens: input.maxTokens ?? 4096,
         system: `${input.system}\n\nAnswer with ONLY one JSON object that matches this JSON Schema. No other text, no code fence.\n${shape}`,
         messages: [{ role: "user", content: input.content }],
+        ...(input.effort ? { thinking: { type: "adaptive" as const }, output_config: { effort: input.effort } } : {}),
       },
       { timeout: TIMEOUT_MS, maxRetries: 1 }
     );
