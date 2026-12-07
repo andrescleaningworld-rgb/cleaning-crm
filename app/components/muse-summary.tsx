@@ -1,10 +1,15 @@
 "use client";
 
-// The "Summary" button in the account page's blue banner: Muse's summary of
-// this account (app/api/account-ai-summary): why it needs attention, what
-// happened last, the next 2 or 3 things to do. Asked for only when tapped.
-// A failure or a slow answer shows a short message here and nothing else on
-// the page changes. Read only: nothing is saved or sent.
+// Muse's summary of one account (app/api/account-ai-summary): why it needs
+// attention, what happened last, the next 2 or 3 things to do. Lives in the
+// floating Muse panel (./MuseFloat.tsx); it used to be a button in the
+// account page's blue banner. Asked for only when tapped. A failure or a slow
+// answer shows a short message here and nothing else changes. Read only:
+// nothing is saved or sent.
+//
+// Cost per tap (Muse price: $1.25 per million input tokens, $4.25 per million
+// output tokens; thinking counts as output): about 665 in + 860 out (Safety
+// Kleen, Dec 7 2026) ≈ $0.0008 + $0.0037 ≈ $0.0045.
 
 import { useRef, useState } from "react";
 import { BigButton, Card } from "@/app/ui";
@@ -16,7 +21,7 @@ const TRY_AGAIN = "The summary did not come back. Try again in a minute.";
 
 type State = { kind: "idle" } | { kind: "loading" } | { kind: "done"; summary: AccountAttention } | { kind: "error"; message: string };
 
-export default function AccountAiSummary({ accountId }: { accountId: string }) {
+export default function MuseSummary({ accountId, accountName }: { accountId: string; accountName: string }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const asking = useRef<AbortController | null>(null);
 
@@ -41,13 +46,13 @@ export default function AccountAiSummary({ accountId }: { accountId: string }) {
 
   const loading = state.kind === "loading";
   return (
-    <div className="ai-summary account-detail-print-hide">
-      <BigButton kind="second" onClick={ask} busy={loading} busyLabel="Making the summary…" aria-expanded={state.kind === "done"}>
-        {state.kind === "done" ? "Summary again" : "Summary"}
+    <div className="ai-summary">
+      <BigButton onClick={ask} busy={loading} busyLabel="Making the summary…" aria-expanded={state.kind === "done"}>
+        {state.kind === "done" ? "Summary again" : `Summary of ${accountName}`}
       </BigButton>
       {state.kind !== "idle" ? (
         <div className="ai-summary-card" role="status" aria-live="polite">
-          <Card title="Summary">
+          <Card title={accountName}>
             {loading ? <p className="ui-muted">Reading this account… this takes about 5 seconds.</p> : null}
             {state.kind === "error" ? <p>{state.message}</p> : null}
             {state.kind === "done" ? (

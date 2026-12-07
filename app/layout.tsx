@@ -8,6 +8,7 @@ import VersionCheckBanner from "./components/VersionCheckBanner";
 import IdleLogout from "./components/IdleLogout";
 import { ToastRegion } from "./ui/toast";
 import DateInputs from "./components/DateInputs";
+import MuseFloat from "./components/MuseFloat";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -63,6 +64,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {/* One place for every "Saved ✓" and Undo message, on every page. */}
             <ToastRegion />
             <DateInputs />
+            {/* Muse: account summary + Plan my route, bottom corner of every staff page. */}
+            <MuseFloat />
           </div>
         </div>
       </body>

@@ -3365,9 +3365,8 @@ button.ui-counttile-new {
 }
 
 /* The account's Snapshot, at the bottom of the banner (app/accounts/[id]/page.tsx). */
-/* The account banner's "Summary" button and its card (app/accounts/[id]/account-ai-summary.tsx). */
+/* Muse's "Summary" button and its card, in the floating Muse panel (app/components/muse-summary.tsx). */
 .ai-summary {
-  margin-top: 12px;
   color: var(--ui-ink);
 }
 
@@ -3400,6 +3399,121 @@ button.ui-counttile-new {
 .ai-summary-card .ai-summary-note {
   margin-top: 10px;
   font-size: 14px;
+}
+
+/* The floating Muse button (app/components/MuseFloat.tsx): bottom right on every
+   staff page, above the iPhone home bar, under the toasts (bottom: 88px). */
+.muse-fab {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 55;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 60px;
+  padding: 0 20px 0 16px;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-navy, #003b7a);
+  color: #fff;
+  font: 800 18px/1 var(--ui-font);
+  box-shadow: 0 6px 18px rgba(16, 35, 63, 0.35);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.muse-fab:active {
+  transform: scale(0.96);
+}
+
+.muse-fab:focus-visible {
+  outline: 3px solid var(--ui-brand);
+  outline-offset: 3px;
+}
+
+/* Room under the page, so its last bit can scroll out from under the button. */
+.muse-fab-room {
+  height: 72px;
+}
+
+@media print {
+  .muse-fab {
+    display: none !important;
+  }
+}
+
+.muse-panel,
+.route-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.route-plan-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.route-plan-stops {
+  margin: 0;
+  padding-left: 28px;
+}
+
+.route-plan-stop {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ui-line-soft);
+}
+
+/* The number (the list's own) stays; the text and the ✕ sit side by side. */
+.route-plan-stop-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.route-plan-stop-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.route-plan-stop-name {
+  font-weight: 800;
+  color: var(--ui-brand-ink);
+}
+
+.route-plan-note {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: var(--ui-r-control);
+  background: var(--ui-brand-soft);
+}
+
+.route-plan-remove {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-control);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.route-plan-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.route-plan-links .ui-btn {
+  text-decoration: none;
 }
 
 .ui-next-snapshot {

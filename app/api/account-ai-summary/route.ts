@@ -8,6 +8,11 @@
 //
 // Read only: nothing is saved, sent or texted. Every failure is a short
 // message for the card; the account page never depends on it.
+//
+// Called by the floating Muse button (app/components/muse-summary.tsx).
+// Cost per call (Muse price: $1.25 per million input tokens, $4.25 per
+// million output tokens; thinking counts as output): about 665 in + 860 out
+// ≈ $0.0045.
 
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminIdentity } from "@/lib/adminSession";

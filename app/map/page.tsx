@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import AccountLink from "../components/AccountLink";
+import RoutePlannerSheet from "../components/route-planner";
 
 import "leaflet/dist/leaflet.css";
 import type { DivIcon } from "leaflet";
@@ -341,6 +342,8 @@ export default function MapPage() {
   const [pinLimit, setPinLimit] = useState(INITIAL_PIN_LIMIT);
   // Layout only: the manager and sub filters open in a sheet.
   const [showFilters, setShowFilters] = useState(false);
+  // "Plan my route" (app/components/route-planner.tsx): the same planner as the floating Muse button.
+  const [showRoutePlanner, setShowRoutePlanner] = useState(false);
   // Company vehicles on the map (Filter -> Vehicles). On by default; refreshed every 60 s.
   const [showVehicles, setShowVehicles] = useState(true);
   const live = useLiveVehicles(showVehicles);
@@ -827,6 +830,11 @@ export default function MapPage() {
           Clear filters
         </BigButton>
       </div>
+
+      <BigButton kind="second" onClick={() => setShowRoutePlanner(true)}>
+        Plan my route
+      </BigButton>
+      <RoutePlannerSheet open={showRoutePlanner} onClose={() => setShowRoutePlanner(false)} />
 
       <div role="status">
         <p className="ui-muted">{locationMessage}</p>
