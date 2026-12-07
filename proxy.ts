@@ -91,6 +91,10 @@ const PUBLIC_PATHS = [
   // /api/subcontractor-portal already uses), not the admin session cookie.
   // Phase 6: app/api/cron/team-hub-checklist-alerts/route.ts.
   "/api/cron",
+  // Muse, Andres's voice agent: CW Now to-dos (list, add, cancel). Self-gated
+  // on MUSE_API_TOKEN inside app/api/muse (Bearer token), same pattern as
+  // /api/cron with CRON_SECRET. /api/cw-now-tasks stays behind the staff login.
+  "/api/muse",
   // Office TV mode of the Pin Board: opened with its own secret TV link (made
   // and turned off in Settings -> Pin Board), not a login. The page and its
   // API check the link themselves. Exact-or-subpath match, so "/board" and
