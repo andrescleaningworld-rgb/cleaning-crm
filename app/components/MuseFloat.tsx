@@ -24,7 +24,7 @@ import AccountPickerField, { type PickedAccount } from "./AccountPickerField";
 import { LAST_ACCOUNT_EVENT, readLastAccount, type LastAccount } from "./last-account";
 
 // Portals, the TV and the no-login links (check-in, porter, crew, portal preview) never show it.
-const HIDDEN = ["/login", "/board/tv", "/tv", "/portal", "/portal-preview", "/subcontractor-portal", "/subcontractor-page", "/checkin", "/porter", "/crew-link", "/unsubscribe"];
+const HIDDEN = ["/login", "/drive", "/board/tv", "/tv", "/portal", "/portal-preview", "/subcontractor-portal", "/subcontractor-page", "/checkin", "/porter", "/crew-link", "/unsubscribe"];
 const hiddenOn = (pathname: string) => HIDDEN.some((path) => pathname === path || pathname.startsWith(`${path}/`)) || pathname.endsWith("/login");
 
 export default function MuseFloat() {

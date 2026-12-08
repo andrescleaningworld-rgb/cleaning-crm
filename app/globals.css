@@ -6144,3 +6144,114 @@ html[data-tv-mode] body > div:not(.cw-app-shell) {
   font-size: 18px;
   min-height: 88px;
 }
+
+/* ---------- Drive mode (app/drive): full screen, dark, readable at a glance ---------- */
+.drive {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  background: #0b0f14;
+  color: #f5f7fa;
+  overflow-y: auto;
+}
+
+.drive-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 720px;
+}
+
+.drive-exit {
+  color: #f5f7fa;
+  font-size: 22px;
+  font-weight: 700;
+  text-decoration: none;
+  padding: 10px 4px;
+}
+
+.drive-title {
+  font-size: 20px;
+  color: #9aa5b1;
+}
+
+.drive-mic {
+  --level: 0;
+  --tone: #2f6fed;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: min(72vw, 52vh, 380px);
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  background: var(--tone);
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 0 0 calc(10px + var(--level) * 40px) color-mix(in srgb, var(--tone) 35%, transparent);
+  transition: background 0.2s, box-shadow 0.08s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.drive-mic svg {
+  width: 38%;
+  height: 38%;
+}
+
+.drive-label {
+  font-size: clamp(22px, 6vw, 32px);
+  font-weight: 800;
+}
+
+.drive[data-mode="off"] .drive-mic { --tone: #3a4554; }
+.drive[data-mode="listening"] .drive-mic { --tone: #18a058; }
+.drive[data-mode="thinking"] .drive-mic,
+.drive[data-mode="starting"] .drive-mic { --tone: #c98a00; }
+.drive[data-mode="speaking"] .drive-mic { --tone: #7b4fe0; }
+.drive[data-mode="confirm"] .drive-mic { --tone: #e0602b; }
+
+.drive-words {
+  width: 100%;
+  max-width: 720px;
+  font-size: clamp(22px, 5.5vw, 30px);
+  line-height: 1.35;
+}
+
+.drive-words p {
+  margin: 0 0 18px;
+}
+
+.drive-words span {
+  display: block;
+  font-size: 0.6em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9aa5b1;
+}
+
+.drive-reply {
+  font-weight: 700;
+}
+
+.drive-hint,
+.drive-note {
+  color: #c9d1da;
+}
+
+.drive-note {
+  color: #ffcf70;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-mic { transition: none; }
+}

@@ -198,3 +198,23 @@ export async function speak(text: string, language: Language, id = "muse"): Prom
 export async function readAloudOn(): Promise<boolean> {
   return (await loadVoiceSettings()).readAloud;
 }
+
+/** Drive mode: speaks, and resolves once the voice has finished (or could not speak). */
+export async function speakAndWait(text: string, language: Language, id = "drive"): Promise<void> {
+  await speak(text, language, id);
+  if (nowSpeaking() !== id) return;
+  // A safety limit: some browsers forget to say they finished.
+  const limit = Date.now() + 8000 + text.length * 90;
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (nowSpeaking() !== id || Date.now() > limit) {
+        unsubscribe();
+        clearInterval(timer);
+        if (nowSpeaking() === id) tell("");
+        resolve();
+      }
+    };
+    const unsubscribe = onSpeakingChange(check);
+    const timer = setInterval(check, 500);
+  });
+}

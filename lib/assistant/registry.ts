@@ -25,6 +25,8 @@ export type Actor = {
   role: Role;
   assistant: "muse-voice" | "claude" | "ask-muse";
   language: Language;
+  /** How the Activity Log names it when not the assistant's own label, e.g. "Muse (drive)" (saved as muse-voice). */
+  via?: string;
 };
 
 /** What prepare found: the read-back sentence, and what commit needs (saved with the pending action). */
@@ -45,7 +47,7 @@ export type WriteAction = Base & {
 export type AssistantAction = ReadAction | WriteAction;
 
 // The same fields Ask Muse's lookups take (app/api/ask-muse/route.ts LookupSchema), minus the tool name.
-const LookupInput = z
+export const LookupInput = z
   .object({
     accountId: z.string().max(80),
     name: z.string().max(120),

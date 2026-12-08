@@ -410,6 +410,13 @@ export default function CWHeader() {
             </button>
           ) : null}
 
+          {/* Drive mode (app/drive): hands-free Muse for driving. Staff only. */}
+          {role === "admin" && !isLoginPage ? (
+            <Link href="/drive" className="cw-topbar-btn" aria-label="Drive mode: talk to Muse hands-free" title="Drive mode">
+              <span aria-hidden="true">🎙</span> Drive
+            </Link>
+          ) : null}
+
           {/* Muse, Andres's voice agent, lives outside the app (meta.ai): staff only, opens in a new tab. */}
           {role === "admin" && !isLoginPage ? (
             <a href={MUSE_URL} target="_blank" rel="noopener noreferrer" className="cw-topbar-btn" aria-label="Open Muse (opens in a new tab)" title="Muse">

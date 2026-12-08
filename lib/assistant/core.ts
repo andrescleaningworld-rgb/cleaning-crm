@@ -157,7 +157,7 @@ export async function actorFromVoiceKey(key: string, language: Language): Promis
 
 /* ---------- Log + limits ---------- */
 
-const actorName = (actor: Actor) => `${ASSISTANT_LABEL[actor.assistant]} for ${actor.name}`;
+const actorName = (actor: Actor) => `${actor.via || ASSISTANT_LABEL[actor.assistant]} for ${actor.name}`;
 
 async function logIt(actor: Actor, action: "view" | "create" | "update", entityType: string, entityId: string, detail: string, accountId = "", subId = "") {
   await logActivity({
@@ -241,6 +241,18 @@ export async function run(actor: Actor, name: string, rawInput: unknown): Promis
     RETURNING expires_at
   `) as { expires_at: string }[];
   return answer(true, 200, say, { actionId: id, expiresAt: new Date(rows[0].expires_at).toISOString() });
+}
+
+/** The person said anything but yes to a read-back: it is dropped (kept as "expired"), never done. */
+export async function cancelPending(actor: Actor, actionId: string): Promise<boolean> {
+  const id = String(actionId ?? "").trim().slice(0, 40);
+  if (!id) return false;
+  const rows = (await getSql()`
+    UPDATE assistant_actions SET status = 'expired', error = 'not confirmed'
+    WHERE id = ${id} AND manager_account_id = ${actor.managerAccountId} AND assistant = ${actor.assistant} AND status = 'pending'
+    RETURNING id
+  `) as { id: string }[];
+  return rows.length > 0;
 }
 
 type ActionRow = {
