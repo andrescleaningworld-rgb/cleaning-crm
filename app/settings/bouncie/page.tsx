@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, SkeletonList, StatusPill, friendlyDate, showToast } from "@/app/ui";
 import AccountPickerField from "@/app/components/AccountPickerField";
 
-type Status = { connected: boolean; connectedAt: string; connectedBy: string; bouncieUser: string; lastCheckedAt: string; lastError: string; lastWebhookAt: string };
+type Status = { connected: boolean; connectedAt: string; connectedBy: string; bouncieUser: string; lastCheckedAt: string; lastError: string; lastWebhookAt: string; lastAutoRunAt: string; lastAutoResult: string; lastAutoOk: boolean };
 type Rules = { radiusFt: number; minStopMin: number };
 type Vehicle = { imei: string; vin: string; nickname: string; makeModel: string; staffId: string; staffName: string; trackVisits: boolean; inBouncie: boolean };
 type Driver = { staffId: string; name: string; active: boolean; imei: string; trackVisits: boolean };
@@ -140,6 +140,11 @@ export default function BouncieSettingsPage() {
                   {status.lastWebhookAt ? `Last trip message from Bouncie ${whenText(status.lastWebhookAt)}.` : "No trip messages from Bouncie yet."}
                 </p>
                 {status.lastError ? <p className="ui-field-error">The last check did not finish: {status.lastError}</p> : null}
+                <p className={status.lastAutoRunAt && !status.lastAutoOk ? "ui-field-error" : "ui-card-text"}>
+                  {status.lastAutoRunAt
+                    ? `Last automatic run: ${whenText(status.lastAutoRunAt)} — ${status.lastAutoResult || "no result saved"}`
+                    : "Last automatic run: none recorded yet."}
+                </p>
                 {!data.webhookKeySet ? (
                   <p className="ui-field-error">The webhook key is not set here, so Bouncie&apos;s trip messages are refused. Visits still come in from the 15-minute check.</p>
                 ) : null}

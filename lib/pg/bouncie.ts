@@ -86,6 +86,9 @@ type ConnectionRow = {
   last_checked_at: string | Date | null;
   last_check_error: string;
   last_webhook_at: string | Date | null;
+  /** Migration 111; missing before it. */
+  last_auto_run_at?: string | Date | null;
+  last_auto_result?: string;
 };
 
 async function connectionRow(): Promise<ConnectionRow | null> {
@@ -101,22 +104,61 @@ export type BouncieStatus = {
   lastCheckedAt: string;
   lastError: string;
   lastWebhookAt: string;
+  /** The automatic 15-minute check's last call ('' before migration 111 or before its first call). */
+  lastAutoRunAt: string;
+  lastAutoResult: string;
+  /** false when that call was an error or turned away. */
+  lastAutoOk: boolean;
 };
 
 const CHECK_RUNNING = "Checking now…";
+/** A check holds the lock this long at most: the route's maxDuration (300 s). */
+const LOCK_MINUTES = 5;
+/** A check stops itself here, well inside the lock and Vercel's limit. */
+const CHECK_TIME_LIMIT_MS = 4 * 60_000;
+const CUT_OFF = "The check was cut off at the time limit.";
 
 export async function bouncieStatus(): Promise<BouncieStatus> {
   const row = await connectionRow();
   const running = row?.last_check_error === CHECK_RUNNING;
+  // Still "Checking now…" after the lock time: that run was cut off and never finished.
+  const cutOff = running && (!row?.last_checked_at || Date.now() - new Date(row.last_checked_at).getTime() > LOCK_MINUTES * 60_000);
+  const autoResult = row?.last_auto_result ?? "";
   return {
     connected: Boolean(row),
     connectedAt: iso(row?.connected_at),
     connectedBy: row?.connected_by ?? "",
     bouncieUser: row?.bouncie_user_name ?? "",
     lastCheckedAt: iso(row?.last_checked_at),
-    lastError: running ? "" : (row?.last_check_error ?? ""),
+    lastError: cutOff ? CUT_OFF : running ? "" : (row?.last_check_error ?? ""),
     lastWebhookAt: iso(row?.last_webhook_at),
+    lastAutoRunAt: iso(row?.last_auto_run_at),
+    lastAutoResult: autoResult,
+    lastAutoOk: !/^(Error|Turned away)/.test(autoResult),
   };
+}
+
+/**
+ * The automatic check's line on Settings -> Bouncie (migration 111). Never
+ * throws: before 111, or with no connection row, it records nothing.
+ */
+export async function recordAutoRun(result: string): Promise<void> {
+  try {
+    await getSql()`UPDATE bouncie_connection SET last_auto_run_at = now(), last_auto_result = ${result.slice(0, 500)} WHERE id = 1`;
+  } catch (error) {
+    // 42703 = migration 111 has not run here; 42P01 = migration 101 has not.
+    const code = (error as { code?: string }).code;
+    if (code !== "42703" && code !== "42P01") console.error("[bouncie auto run] record:", errorText(error));
+  }
+}
+
+/** One line for an automatic run that finished: "OK: …" or "Error: …". */
+export function autoRunText(result: CheckResult): string {
+  if (result.busy) return "Skipped: a check was already running.";
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const counts = `${plural(result.vehicles, "vehicle")}, ${plural(result.trips, "trip")}, ${plural(result.stops, "stop")}, ${plural(result.visits, "new visit")}`;
+  const before = result.tookOverCutOff ? " (the check before was cut off; this one took over)" : "";
+  return result.error ? `Error: ${result.error}${before}` : `OK: ${counts}${before}.`;
 }
 
 /** After Connect Bouncie: the tokens and the code, all encrypted. */
@@ -649,24 +691,46 @@ export async function handleWebhook(event: WebhookEvent): Promise<string> {
 
 /* ---------- the check (cron, every 15 minutes) ---------- */
 
-export type CheckResult = { busy?: boolean; vehicles: number; trips: number; stops: number; visits: number; error: string };
+export type CheckResult = {
+  busy?: boolean;
+  /** The lock was left by a check that was cut off; this one took it over. */
+  tookOverCutOff?: boolean;
+  vehicles: number;
+  trips: number;
+  stops: number;
+  visits: number;
+  error: string;
+};
 
 /**
  * The polling fallback: reads the last 2 days of trips for each tracked
  * vehicle (oldest first) and handles any start or end the webhook missed,
  * then turns stops that have lasted the minimum into visits. One check at a
- * time (last_check_error = "Checking now…" is the lock, let go after 5 minutes).
+ * time: last_check_error = "Checking now…" is the lock, taken at
+ * last_checked_at. A check stops itself after 4 minutes and Vercel ends it at
+ * 5 (maxDuration), so a lock older than 5 minutes belongs to a check that was
+ * cut off: the next check takes it over and says so.
  */
 export async function runCheck(): Promise<CheckResult> {
   const result: CheckResult = { vehicles: 0, trips: 0, stops: 0, visits: 0, error: "" };
+  // prev reads the row as it was before this UPDATE (same snapshot), locked FOR UPDATE.
   const claimed = (await getSql().query(
-    `UPDATE bouncie_connection SET last_check_error = $1, last_checked_at = now()
-     WHERE id = 1 AND (last_check_error <> $1 OR last_checked_at IS NULL OR last_checked_at < now() - interval '5 minutes')
-     RETURNING id`,
-    [CHECK_RUNNING]
-  )) as unknown[];
+    `UPDATE bouncie_connection c SET last_check_error = $1, last_checked_at = now()
+     FROM (SELECT last_check_error AS prev_error FROM bouncie_connection WHERE id = 1 FOR UPDATE) prev
+     WHERE c.id = 1
+       AND (prev.prev_error <> $1 OR c.last_checked_at IS NULL OR c.last_checked_at < now() - make_interval(mins => $2))
+     RETURNING prev.prev_error = $1 AS took_over`,
+    [CHECK_RUNNING, LOCK_MINUTES]
+  )) as { took_over: boolean }[];
   if (claimed.length === 0) return { ...result, busy: true };
+  if (claimed[0].took_over) {
+    result.tookOverCutOff = true;
+    console.warn("[bouncie check] the check before was cut off; taking over its lock.");
+  }
   const startedAt = Date.now();
+  const timeLeft = () => {
+    if (Date.now() - startedAt > CHECK_TIME_LIMIT_MS) throw new Error("Stopped at the time limit. The next check goes on.");
+  };
   try {
     const token = await accessToken();
     if (!token) throw new Error("Bouncie is not connected.");
@@ -677,7 +741,7 @@ export async function runCheck(): Promise<CheckResult> {
     const now = new Date();
     const from = new Date(now.getTime() - 2 * 86_400_000);
     for (const { imei } of tracked) {
-      if (Date.now() - startedAt > 4 * 60_000) throw new Error("Stopped at the time limit. The next check goes on.");
+      timeLeft();
       const trips = await bouncieGet<BouncieTrip[]>(token, "trips", {
         imei,
         "gps-format": "geojson",
@@ -706,6 +770,7 @@ export async function runCheck(): Promise<CheckResult> {
       ORDER BY ended_at LIMIT 50
     `) as { transaction_id: string; imei: string; started_at: string | Date | null; ended_at: string | Date }[];
     for (const trip of pending) {
+      timeLeft();
       await handleTripEnd(
         { imei: trip.imei, transactionId: trip.transaction_id, endedAt: new Date(trip.ended_at), startedAt: trip.started_at ? new Date(trip.started_at) : null },
         "check",
@@ -715,7 +780,10 @@ export async function runCheck(): Promise<CheckResult> {
     }
     // Still parked at an account after the minimum: the visit is made now.
     const waiting = (await getSql()`SELECT id FROM bouncie_stops WHERE status = 'waiting' ORDER BY arrived_at LIMIT 200`) as { id: number }[];
-    for (const stop of waiting) await settleStop(Number(stop.id), settings.minStopMin);
+    for (const stop of waiting) {
+      timeLeft();
+      await settleStop(Number(stop.id), settings.minStopMin);
+    }
     result.visits = (await autoStopCount()) - visitsBefore;
   } catch (error) {
     result.error = error instanceof BouncieApiError && error.status === 401 ? "Bouncie refused the login. Connect Bouncie again." : errorText(error);
