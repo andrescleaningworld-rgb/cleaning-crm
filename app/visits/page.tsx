@@ -28,6 +28,7 @@ import { AccountScopeBar, useAccountScope } from "../components/account-scope";
 import { managerMatches } from "@/lib/managerNames";
 import { useManagerNames } from "../components/manager-options";
 import { useLastVisits } from "../components/last-visited";
+import RoutePlannerSheet, { type PlannerMode } from "../routes/planner-sheet";
 import { withReturnTo } from "@/lib/returnTo";
 import type { VisitFilterAccount, VisitFilterSub } from "@/lib/pg/visits";
 import type { VehicleStop } from "@/lib/pg/visit-review";
@@ -143,6 +144,8 @@ export default function VisitsPage() {
   const [error, setError] = useState("");
 
   const [search, setSearch] = useState("");
+  // Plan my route (today) / Plan my week: the Routes planner in a panel (app/routes/planner-sheet.tsx).
+  const [planner, setPlanner] = useState<PlannerMode | null>(null);
   // Redesign: the big counts are filters.
   const [quick, setQuick] = useState<"all" | "month" | "follow-up">("all");
   const [filterAccount, setFilterAccount] = useState("");
@@ -553,6 +556,15 @@ export default function VisitsPage() {
           Add visit
         </BigButton>
       </div>
+      <div className="ui-actions-row print:hidden">
+        <BigButton kind="second" onClick={() => setPlanner("today")}>
+          Plan my route
+        </BigButton>
+        <BigButton kind="second" onClick={() => setPlanner("week")}>
+          Plan my week
+        </BigButton>
+      </div>
+      <RoutePlannerSheet mode={planner} onClose={() => setPlanner(null)} />
       {loading ? (
         <SkeletonList rows={4} />
       ) : error ? (

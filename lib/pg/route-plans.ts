@@ -32,7 +32,7 @@ export type RoutePlan = {
   version: string;
 };
 
-export type RoutePlanSummary = Pick<RoutePlan, "id" | "weekStart" | "manager" | "onCalendar" | "updatedBy" | "updatedAt"> & { dayCount: number; stopCount: number };
+export type RoutePlanSummary = Pick<RoutePlan, "id" | "weekStart" | "manager" | "onCalendar" | "updatedBy" | "updatedAt"> & { dayCount: number; stopCount: number; /** The first day (a one-day "Plan my route" shows it instead of the week). */ firstDay: string };
 
 type Row = {
   id: string;
@@ -123,6 +123,7 @@ export async function listRoutePlans(): Promise<RoutePlanSummary[]> {
     updatedAt: plan.updatedAt,
     dayCount: plan.days.length,
     stopCount: plan.days.reduce((sum, day) => sum + day.accountIds.length, 0),
+    firstDay: plan.days[0]?.date ?? "",
   }));
 }
 

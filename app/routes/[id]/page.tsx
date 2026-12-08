@@ -38,7 +38,7 @@ function SavedWeek() {
 
   const note = search.get("calendar") === "failed" ? "Saved, but the calendar did not update. Save again to retry." : "Saved ✓";
   return (
-    <Screen title="Week plan" subtitle="Move or remove stops, then Save." backHref="/routes">
+    <Screen title={plan?.days.length === 1 ? "Route plan" : "Week plan"} subtitle="Move or remove stops, then Save." backHref="/routes">
       {error ? <ErrorBox title="Week plan" text={error} /> : null}
       {!plan && !error ? <SkeletonList /> : null}
       {plan ? <WeekEditor key={plan.version} initial={plan} note={search.get("calendar") || search.get("saved") ? note : ""} /> : null}

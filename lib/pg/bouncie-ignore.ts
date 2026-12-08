@@ -172,3 +172,29 @@ export async function isIgnoredStopById(stopId: number): Promise<boolean> {
   const point = row.end_lat !== null && row.end_lon !== null ? { lat: Number(row.end_lat), lon: Number(row.end_lon) } : null;
   return isIgnoredStop(row.account_id, point);
 }
+
+/**
+ * Settings -> Bouncie "Find on map": looks the saved office address up on the
+ * map now (one Google lookup) and saves its point. Also used by the route
+ * planner's start (app/api/route-plans), which uses Hackensack's centre until
+ * this is done. Throws a plain reason when it can't (no address, no key, not found).
+ */
+export async function findOfficeOnMap(by: string): Promise<void> {
+  if (!(await bouncieIgnoreReady())) throw new Error("Ignored places are not set up yet (migration 105).");
+  const rows = (await getSql()`SELECT office_address FROM bouncie_settings WHERE id = 1`) as { office_address: string }[];
+  const address = String(rows[0]?.office_address ?? "").trim();
+  if (!address) throw new Error("Type the office address first, then Save office.");
+  const found = await geocodeAddress(address);
+  if (!found.ok) {
+    if (found.kind === "no_results") throw new Error("That office address was not found on the map. Check it, save it, and try again.");
+    // A missing or refused key needs a fix in Vercel, not another try.
+    if (/Missing GOOGLE_GEOCODING_API_KEY/.test(found.reason)) throw new Error("The map lookup is not set up: GOOGLE_GEOCODING_API_KEY is missing in Vercel.");
+    if (/REQUEST_DENIED/i.test(found.reason)) throw new Error("Google refused the map lookup (REQUEST_DENIED): check GOOGLE_GEOCODING_API_KEY and that the Geocoding API is on for it.");
+    throw new Error("The map lookup did not work just now. Try again in a minute.");
+  }
+  lastFailedLookup = null;
+  await getSql()`
+    UPDATE bouncie_settings SET office_lat = ${found.latitude}, office_lon = ${found.longitude}, updated_by = ${by}, updated_at = now()
+    WHERE id = 1 AND office_address = ${address}
+  `;
+}

@@ -8,6 +8,7 @@
 // POST { action: "saveDriver", staffId, imei, trackVisits }   one employee: their vehicle and Track visits
 // POST { action: "checkNow" }                      the same check the 15-minute cron runs
 // POST { action: "saveOffice", address, radiusFt } Ignored places: the office (looked up on the map)
+// POST { action: "findOffice" }                     "Find on map": the saved office address looked up now (one Google lookup), its point saved
 // POST { action: "ignoreAccount", accountId }      Ignored places: never detect stops at this account
 // POST { action: "unignoreAccount", accountId }
 // POST { action: "disconnect" }
@@ -28,7 +29,7 @@ import {
   syncVehicles,
 } from "@/lib/pg/bouncie";
 import { checkReminderPins } from "@/lib/pg/vehicle-maintenance";
-import { addIgnoredAccounts, bouncieIgnoreReady, getOffice, listIgnoredAccounts, removeIgnoredAccount, saveOffice } from "@/lib/pg/bouncie-ignore";
+import { addIgnoredAccounts, bouncieIgnoreReady, findOfficeOnMap, getOffice, listIgnoredAccounts, removeIgnoredAccount, saveOffice } from "@/lib/pg/bouncie-ignore";
 
 /** After a Bouncie sync moved mileages: the reminder papers (lib/pg/vehicle-maintenance.ts). Never stops the answer. */
 const oilPinsAfterSync = () => checkReminderPins().catch((error) => console.error("[bouncie] reminder pins:", error instanceof Error ? error.message : "failed"));
@@ -104,6 +105,10 @@ export async function POST(request: NextRequest) {
       }
       case "saveOffice": {
         await saveOffice({ address: String(body.address ?? ""), radiusFt: Number(body.radiusFt) }, by);
+        return NextResponse.json({ success: true, ...(await ignoreInfo()) });
+      }
+      case "findOffice": {
+        await findOfficeOnMap(by);
         return NextResponse.json({ success: true, ...(await ignoreInfo()) });
       }
       case "ignoreAccount": {

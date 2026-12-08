@@ -7,8 +7,8 @@
 //   - Summary of that account (./muse-summary.tsx).
 //   - Ask Muse (./ask-muse.tsx): how to do things here, or about our data.
 //   - Recorder (./recorder/Recorder.tsx) for that account.
-//   - Plan my route (./route-planner.tsx, the account is added as a stop)
-//     and Plan my week (app/routes).
+// Route planning is not here: Plan my route / Plan my week are on the Visits
+// page, Routes and the Map (app/routes/planner-sheet.tsx), with no Muse.
 // Staff only (the same check as the header: cwRole in this browser, else
 // /api/session-role). Never on the login page, the TV board or the customer
 // and sub portals. The routes it calls check the staff login again.
@@ -17,7 +17,6 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { BigButton, Sheet } from "@/app/ui";
 import MuseSummary from "./muse-summary";
-import RoutePlannerSheet from "./route-planner";
 import RecorderSheet from "./recorder/Recorder";
 import AskMuseSheet from "./ask-muse";
 import AccountPickerField, { type PickedAccount } from "./AccountPickerField";
@@ -31,7 +30,7 @@ export default function MuseFloat() {
   const pathname = usePathname() || "/";
   const [staff, setStaff] = useState(false);
   const [last, setLast] = useState<LastAccount | null>(null);
-  const [panel, setPanel] = useState<"none" | "muse" | "route" | "recorder" | "ask">("none");
+  const [panel, setPanel] = useState<"none" | "muse" | "recorder" | "ask">("none");
   // The account the panel works on: this / the last one opened, until another is picked.
   const [chosen, setChosen] = useState<PickedAccount | null>(null);
 
@@ -89,7 +88,7 @@ export default function MuseFloat() {
   return (
     <>
       <div className="muse-fab-room" aria-hidden="true" />
-      <button type="button" className="muse-fab" aria-label="Muse: ask, account summary, recorder and route" aria-haspopup="dialog" onClick={() => setPanel("muse")}>
+      <button type="button" className="muse-fab" aria-label="Muse: ask, account summary and recorder" aria-haspopup="dialog" onClick={() => setPanel("muse")}>
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" />
           <path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
@@ -100,7 +99,7 @@ export default function MuseFloat() {
       <Sheet
         open={panel === "muse"}
         title="Muse"
-        text={chosen ? (onThisAccount ? "This account:" : last && last.id === chosen.id ? "The last account you opened:" : "The account you picked:") : "Pick an account for its summary, the Recorder and the route."}
+        text={chosen ? (onThisAccount ? "This account:" : last && last.id === chosen.id ? "The last account you opened:" : "The account you picked:") : "Pick an account for its summary and the Recorder."}
         onClose={() => setPanel("none")}
       >
         <div className="muse-panel">
@@ -110,16 +109,9 @@ export default function MuseFloat() {
           <BigButton kind="second" onClick={() => setPanel("recorder")}>
             🎙 Recorder
           </BigButton>
-          <BigButton kind="second" onClick={() => setPanel("route")}>
-            Plan my route
-          </BigButton>
-          <BigButton kind="second" href="/routes?new=1">
-            Plan my week
-          </BigButton>
         </div>
       </Sheet>
 
-      <RoutePlannerSheet open={panel === "route"} onClose={() => setPanel("none")} includeAccount={chosen} />
       <RecorderSheet open={panel === "recorder"} onClose={() => setPanel("none")} account={chosen} />
       <AskMuseSheet open={panel === "ask"} onClose={() => setPanel("none")} account={chosen} />
     </>

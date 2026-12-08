@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import AccountLink from "../components/AccountLink";
-import RoutePlannerSheet from "../components/route-planner";
+import RoutePlannerSheet, { type PlannerMode } from "../routes/planner-sheet";
 
 import "leaflet/dist/leaflet.css";
 import type { DivIcon } from "leaflet";
@@ -342,8 +342,8 @@ export default function MapPage() {
   const [pinLimit, setPinLimit] = useState(INITIAL_PIN_LIMIT);
   // Layout only: the manager and sub filters open in a sheet.
   const [showFilters, setShowFilters] = useState(false);
-  // "Plan my route" (app/components/route-planner.tsx): the same planner as the floating Muse button.
-  const [showRoutePlanner, setShowRoutePlanner] = useState(false);
+  // Plan my route (today) / Plan my week: the Routes planner in a panel (app/routes/planner-sheet.tsx), the same as on Visits.
+  const [planner, setPlanner] = useState<PlannerMode | null>(null);
   // Company vehicles on the map (Filter -> Vehicles). On by default; refreshed every 60 s.
   const [showVehicles, setShowVehicles] = useState(true);
   const live = useLiveVehicles(showVehicles);
@@ -832,15 +832,14 @@ export default function MapPage() {
       </div>
 
       <div className="ui-actions-row">
-        <BigButton kind="second" onClick={() => setShowRoutePlanner(true)}>
+        <BigButton kind="second" onClick={() => setPlanner("today")}>
           Plan my route
         </BigButton>
-        {/* Plan my week: saved week plans (app/routes). */}
-        <BigButton kind="second" href="/routes?new=1">
+        <BigButton kind="second" onClick={() => setPlanner("week")}>
           Plan my week
         </BigButton>
       </div>
-      <RoutePlannerSheet open={showRoutePlanner} onClose={() => setShowRoutePlanner(false)} />
+      <RoutePlannerSheet mode={planner} onClose={() => setPlanner(null)} />
 
       <div role="status">
         <p className="ui-muted">{locationMessage}</p>

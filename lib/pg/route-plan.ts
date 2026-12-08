@@ -1,7 +1,12 @@
-// "Plan my route" data: active accounts with a map point (accounts.latitude_raw
-// / longitude_raw, the same points the Map page and "Near Account" use), their
-// manager and their last manager visit (lastVisitByAccount, the same dates as
-// the "Last visited" filter). Server only. Read only.
+// Route planner data ("Plan my route" and "Plan my week", app/routes): active
+// accounts with a map point, their manager and their last manager visit
+// (lastVisitByAccount, the same dates as the "Last visited" filter). Server
+// only. Read only: no lookups on Google while planning.
+//
+// The map point: the account's own (accounts.latitude_raw / longitude_raw,
+// the same points the Map page and "Near Account" use), else the saved
+// geocode_cache row for its address. An account with neither is listed as
+// "no map point" (planned nowhere, shown by name so it can be fixed).
 
 import { getSql } from "@/lib/db";
 import { managerMatches } from "@/lib/managerNames";
@@ -11,23 +16,49 @@ import type { RouteStop } from "@/lib/routePlan";
 
 type Row = { id: string; account_name: string; address: string; city: string; zip: string; manager: string; lat: string; lng: string };
 
+/** An active account that can't be planned: it has no map point. */
+export type NoPointAccount = { accountId: string; name: string; address: string; lastVisit: string | null };
+
 const toStop = (row: Row, lastVisits: Record<string, string>): RouteStop | null => {
   const lat = Number(row.lat);
   const lng = Number(row.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return null;
-  const town = [row.city, row.zip].filter(Boolean).join(" ");
-  const address = town && !row.address.toLowerCase().includes(row.city.toLowerCase()) ? `${row.address}, ${town}` : row.address;
-  return { accountId: row.id, name: row.account_name || "Unnamed account", address, lat, lng, lastVisit: lastVisits[row.id]?.slice(0, 10) || null };
+  if (!row.lat || !row.lng || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return null;
+  return { accountId: row.id, name: row.account_name || "Unnamed account", address: fullAddress(row), lat, lng, lastVisit: lastVisits[row.id]?.slice(0, 10) || null };
 };
 
+const fullAddress = (row: Row) => {
+  const town = [row.city, row.zip].filter(Boolean).join(" ");
+  return town && !row.address.toLowerCase().includes(row.city.toLowerCase()) ? `${row.address}, ${town}` : row.address;
+};
+
+const NUMBER = `'^-?[0-9]+(\\.[0-9]+)?$'`;
+/** SQL: the account's own map point, else geocode_cache by its address (as typed, or with its town / NJ / zip). */
+const POINT_SQL = `
+  CASE WHEN btrim(COALESCE(a.latitude_raw, '')) ~ ${NUMBER} AND btrim(COALESCE(a.longitude_raw, '')) ~ ${NUMBER}
+       THEN btrim(a.latitude_raw) ELSE COALESCE(g.latitude::text, '') END AS lat,
+  CASE WHEN btrim(COALESCE(a.latitude_raw, '')) ~ ${NUMBER} AND btrim(COALESCE(a.longitude_raw, '')) ~ ${NUMBER}
+       THEN btrim(a.longitude_raw) ELSE COALESCE(g.longitude::text, '') END AS lng`;
+const CACHE_JOIN = `
+  LEFT JOIN LATERAL (
+    SELECT c.latitude, c.longitude FROM geocode_cache c
+    WHERE btrim(COALESCE(a.address, '')) <> ''
+      AND lower(btrim(c.address)) IN (
+        lower(btrim(a.address)),
+        lower(btrim(a.address) || ', ' || btrim(COALESCE(a.city, ''))),
+        lower(btrim(a.address) || ', ' || btrim(COALESCE(a.city, '')) || ', NJ'),
+        lower(btrim(a.address) || ', ' || btrim(COALESCE(a.city, '')) || ', NJ ' || btrim(COALESCE(a.zip, ''))))
+      AND c.latitude IS NOT NULL AND c.longitude IS NOT NULL
+    LIMIT 1
+  ) g ON true`;
+const COLUMNS = `a.id, btrim(COALESCE(a.account_name, '')) AS account_name, btrim(COALESCE(a.address, '')) AS address,
+  btrim(COALESCE(a.city, '')) AS city, btrim(COALESCE(a.zip, '')) AS zip, btrim(COALESCE(a.manager_raw, '')) AS manager, ${POINT_SQL}`;
+
+/** Every active account (one, with `accountId`), with its map point or "" when it has none. */
 async function activeRows(accountId?: string): Promise<Row[]> {
   return (await getSql().query(
-    `SELECT a.id, btrim(COALESCE(a.account_name, '')) AS account_name, btrim(COALESCE(a.address, '')) AS address,
-            btrim(COALESCE(a.city, '')) AS city, btrim(COALESCE(a.zip, '')) AS zip, btrim(COALESCE(a.manager_raw, '')) AS manager,
-            btrim(a.latitude_raw) AS lat, btrim(a.longitude_raw) AS lng
-     FROM accounts a
+    `SELECT ${COLUMNS}
+     FROM accounts a ${CACHE_JOIN}
      WHERE a.id IS NOT NULL AND NOT a.is_test AND ${accountLive("a")} AND a.status_key = 'active'
-       AND btrim(COALESCE(a.latitude_raw, '')) ~ '^-?[0-9]+(\\.[0-9]+)?$' AND btrim(COALESCE(a.longitude_raw, '')) ~ '^-?[0-9]+(\\.[0-9]+)?$'
        AND ($1::text IS NULL OR a.id = $1)`,
     [accountId ?? null]
   )) as Row[];
@@ -39,29 +70,28 @@ const daysBetween = (from: string, today: string) => Math.round((Date.parse(`${t
 /**
  * Active accounts due for a visit: last visit `days` or more days ago, or
  * never visited. `manager` "" = every manager. `today` is Eastern YYYY-MM-DD.
- * Accounts with no map point are counted in `noPoint`, not returned.
+ * Accounts with no map point come back in `noPoint`, by name, not planned.
  */
-export async function dueAccounts(input: { manager: string; days: number; today: string }): Promise<{ due: RouteStop[]; noPoint: number }> {
-  const [rows, lastVisits, all] = await Promise.all([
-    activeRows(),
-    lastVisitByAccount(),
-    getSql()`
-      SELECT btrim(COALESCE(manager_raw, '')) AS manager, id FROM accounts a
-      WHERE a.id IS NOT NULL AND NOT a.is_test AND (to_jsonb(a)->>'deleted_at') IS NULL AND a.status_key = 'active'
-    ` as unknown as Promise<{ manager: string; id: string }[]>,
-  ]);
+export async function dueAccounts(input: { manager: string; days: number; today: string }): Promise<{ due: RouteStop[]; noPoint: NoPointAccount[] }> {
+  const [rows, lastVisits] = await Promise.all([activeRows(), lastVisitByAccount()]);
   const isDue = (id: string) => {
     const last = lastVisits[id];
     return !last || daysBetween(last.slice(0, 10), input.today) >= input.days;
   };
   const mine = (manager: string) => !input.manager || managerMatches(manager, input.manager);
-  const due = rows.filter((row) => mine(row.manager) && isDue(row.id)).map((row) => toStop(row, lastVisits)).filter((stop): stop is RouteStop => stop !== null);
-  const withPoint = new Set(due.map((stop) => stop.accountId));
-  const noPoint = all.filter((row) => mine(row.manager) && isDue(row.id) && !withPoint.has(row.id)).length;
+  const due: RouteStop[] = [];
+  const noPoint: NoPointAccount[] = [];
+  for (const row of rows) {
+    if (!mine(row.manager) || !isDue(row.id)) continue;
+    const stop = toStop(row, lastVisits);
+    if (stop) due.push(stop);
+    else noPoint.push({ accountId: row.id, name: row.account_name || "Unnamed account", address: fullAddress(row), lastVisit: lastVisits[row.id]?.slice(0, 10) || null });
+  }
+  noPoint.sort((a, b) => (a.lastVisit ?? "").localeCompare(b.lastVisit ?? "") || a.name.localeCompare(b.name));
   return { due, noPoint };
 }
 
-/** One active account as a stop (for "+ Add stop"), or null when it is not active or has no map point. */
+/** One active account as a stop (for "+ Add stop", or a picked starting point), or null when it is not active or has no map point. */
 export async function stopForAccount(accountId: string): Promise<RouteStop | null> {
   const [rows, lastVisits] = await Promise.all([activeRows(accountId), lastVisitByAccount()]);
   return rows[0] ? toStop(rows[0], lastVisits) : null;
@@ -79,10 +109,8 @@ export async function planStops(accountIds: string[]): Promise<Record<string, Pl
   if (!ids.length) return {};
   const [rows, lastVisits] = await Promise.all([
     getSql().query(
-      `SELECT a.id, btrim(COALESCE(a.account_name, '')) AS account_name, btrim(COALESCE(a.address, '')) AS address,
-              btrim(COALESCE(a.city, '')) AS city, btrim(COALESCE(a.zip, '')) AS zip, btrim(COALESCE(a.manager_raw, '')) AS manager,
-              btrim(COALESCE(a.latitude_raw, '')) AS lat, btrim(COALESCE(a.longitude_raw, '')) AS lng, a.status_key
-       FROM accounts a
+      `SELECT ${COLUMNS}, a.status_key
+       FROM accounts a ${CACHE_JOIN}
        WHERE a.id = ANY($1::text[]) AND ${accountLive("a")}`,
       [ids]
     ) as unknown as Promise<(Row & { status_key: string })[]>,
@@ -90,7 +118,7 @@ export async function planStops(accountIds: string[]): Promise<Record<string, Pl
   ]);
   const found: Record<string, PlanStop> = {};
   for (const row of rows) {
-    const stop = row.lat && row.lng ? toStop(row, lastVisits) : null;
+    const stop = toStop(row, lastVisits);
     const lastVisit = lastVisits[row.id]?.slice(0, 10) || null;
     const active = row.status_key === "active";
     found[row.id] =
@@ -99,7 +127,7 @@ export async function planStops(accountIds: string[]): Promise<Record<string, Pl
         : {
             accountId: row.id,
             name: row.account_name || "Unnamed account",
-            address: stop?.address ?? row.address,
+            address: fullAddress(row),
             lastVisit,
             lat: null,
             lng: null,

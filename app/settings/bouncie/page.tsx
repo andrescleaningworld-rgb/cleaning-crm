@@ -224,7 +224,7 @@ export default function BouncieSettingsPage() {
                     optional
                     hint={
                       data.ignore.office?.address && !data.ignore.office.found
-                        ? "Not found on the map yet. Check the address and save it again."
+                        ? "Not found on the map yet. Tap Find on map (route plans start from Hackensack's centre until then)."
                         : "Any stop within the radius of this address is ignored, whichever account it matches. Leave empty for no office rule."
                     }
                     value={officeAddress}
@@ -245,6 +245,20 @@ export default function BouncieSettingsPage() {
                       Save office
                     </BigButton>
                   </div>
+                  {/* The saved address has no map point yet (the route planner then starts from Hackensack's centre): one lookup, saved. */}
+                  {data.ignore.office?.address && !data.ignore.office.found ? (
+                    <div>
+                      <BigButton
+                        kind="second"
+                        busy={busy === "findOffice"}
+                        busyLabel="Finding it on the map…"
+                        disabled={busy !== ""}
+                        onClick={() => void run("findOffice", { action: "findOffice" }, "The office is on the map now.")}
+                      >
+                        Find on map
+                      </BigButton>
+                    </div>
+                  ) : null}
                 </form>
 
                 <h3 className="ui-card-title">Never detect stops at these accounts</h3>

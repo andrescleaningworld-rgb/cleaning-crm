@@ -198,7 +198,9 @@ step closes the linked to-do, and finishing the to-do marks the step done.
 - **Main actions:** Add visit (account, type, what you saw), filter by sub and
   status, **Not visited** list. **Vehicle stops to review**: visits that
   Bouncie made by itself wait here; **Fill in details** confirms one,
-  **Not a visit** dismisses it.
+  **Not a visit** dismisses it. **Plan my route** (today) and **Plan my
+  week** open the route planner (see Routes below); each planned stop has
+  **Open in Maps** and **Log visit**.
 - **Rule:** a Bouncie visit counts nowhere until a person confirms it.
 - **Connects to:** Last visited, At risk, check-in Not visited tiles, Reports,
   step 8 of new accounts, Bouncie.
@@ -285,14 +287,34 @@ of who got each one. (Per-account files live on the account page instead.)
 - **Main actions:** Connect Bouncie, pick who drives which vehicle, turn
   **Track visits** on per person, radius and minimum stop time, ignored places
   (the office, neighbors), **Check now**. Shows the last automatic run.
+  **Find on map** looks the office address up once and saves its point (the
+  route planner starts there).
 - **Connects to:** Visits (review queue), Map (live car tags), Equipment
   (vehicles, mileage), TV (visits this week).
 
 #### Map (`/map`) and Routes (`/routes`)
 - **Map:** accounts as pins, filters (Last visited, manager…), on-site tags,
   live company cars, directions.
-- **Routes / Plan my week:** managers plan which accounts to visit on which
-  day, saved as week plans; Muse can suggest a route.
+- **Route planner** (one planner, no Muse): **Plan my route** = today,
+  **Plan my week** = Monday to Friday (any days can be picked). Opens from
+  the Visits page, Routes and the Map.
+  - **Picks:** Active accounts not visited in X days (the same Last visited
+    rule as everywhere), **most overdue first** (never visited, then the
+    oldest visit). The most overdue account left starts each day, and the
+    due accounts nearest to it fill the day, so each day is one area.
+  - **Order:** nearest next stop from the start, then the route is
+    straightened; days are balanced so the week drives less.
+  - **Filters:** manager (you by default), stops per day, not visited in,
+    which days. **Start from:** the office, your location, or an account.
+  - **Map points:** the account's own point, else the saved geocode cache
+    for its address; no new lookups while planning. Due accounts with no map
+    point are listed by name at the bottom (fix their address).
+  - **Each stop:** Open in Maps, Log visit (the Add visit form filled in),
+    move to another day, remove; + Add stop; Open in Google Maps for the day.
+  - **Save** keeps the plan on **Routes** (`route_plans`), optionally on
+    Google Calendar. Plans never create visits (Bouncie logs the real stops).
+  - Until the office has a map point, routes start from Hackensack's centre
+    (the planner says so): Settings → Bouncie → **Find on map**.
 
 #### Portal Requests (`/portal-requests`)
 What customers sent from the portal (service requests, date changes, billing
@@ -366,7 +388,10 @@ questions, problems). Staff change the status; customers see it.
 - **Recorder:** record or upload audio → transcript + notes (summary, action
   items) → pin an action item or make a CW Now task. Audio is kept only if
   chosen.
-- **Voice / mic** in the header; **Plan my route** suggestions.
+- **Voice / mic** in the header. Muse does **not** plan routes (that is the
+  route planner on Visits / Routes / Map); it can still answer route
+  questions in chat or Drive mode with its lookups (not visited, find
+  accounts, who's free).
 - **Make checklist with AI** in CW Now (from an estimate).
 
 ### 2.8 Automatic jobs (Vercel crons, `vercel.json`)

@@ -3487,11 +3487,19 @@ button.ui-counttile-new {
   color: var(--ui-brand-ink);
 }
 
-.route-plan-note {
+/* Open in Maps / Log visit on each planned stop (app/routes/week-editor.tsx). */
+.route-stop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
   margin-top: 4px;
-  padding: 6px 10px;
-  border-radius: var(--ui-r-control);
-  background: var(--ui-brand-soft);
+  font-weight: 700;
+}
+
+.route-stop-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 
 .route-plan-remove {

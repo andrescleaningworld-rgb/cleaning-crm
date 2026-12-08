@@ -1,7 +1,8 @@
-// "Plan my route" and "Plan my week": which due accounts to visit and in what
-// order, and the Google Maps links. Pure math, no database: the server (app/api/route-plan)
-// uses it to pick the stops, and the planner (app/components/route-planner.tsx)
-// uses it again to re-order after a stop is removed or added.
+// "Plan my route" (today) and "Plan my week": which due accounts to visit and
+// in what order, and the Google Maps links. Pure math, no database, no Muse:
+// the server (app/api/route-plans) uses it to pick the stops, and the planner
+// (app/routes/week-editor.tsx) uses it again to re-order after a stop is
+// moved, removed or added.
 //
 // Distances are straight lines (Haversine, app/lib/distance.ts), not road
 // miles: good for stops near each other, blind to rivers and highways.
@@ -79,41 +80,34 @@ export function orderStops<T extends RoutePoint>(start: RoutePoint, stops: T[]):
   return ordered;
 }
 
-/**
- * `count` due accounts near each other: each due account in turn is the
- * middle of a group (it plus its nearest due neighbours), and the group with
- * the shortest drive from the start wins. Comes back in driving order.
- */
-export function pickStops<T extends RoutePoint>(start: RoutePoint, due: T[], count: number): T[] {
-  const wanted = Math.max(1, Math.min(count, MAX_STOPS));
-  if (due.length <= wanted) return orderStops(start, due);
-  let best: { stops: T[]; miles: number } | null = null;
-  for (const anchor of due) {
-    const group = [...due].sort((a, b) => miles(anchor, a) - miles(anchor, b)).slice(0, wanted);
-    const ordered = orderStops(start, group);
-    const total = routeMiles(start, ordered);
-    if (!best || total < best.miles) best = { stops: ordered, miles: total };
-  }
-  return best ? best.stops : [];
+/** Most overdue first: never visited, then the oldest last visit. */
+function overdueFirst<T extends { lastVisit: string | null }>(a: T, b: T): number {
+  if (!a.lastVisit || !b.lastVisit) return Number(Boolean(a.lastVisit)) - Number(Boolean(b.lastVisit));
+  return a.lastVisit.localeCompare(b.lastVisit);
 }
 
 /**
- * "Plan my week": `dayCount` days of up to `perDay` due accounts each, every
- * day one area. Day by day it takes the tightest group left (pickStops);
- * then it swaps stops between days, or moves one to a day with room,
- * whenever that makes the week's driving shorter. Each day comes back in
- * driving order, and the days nearest the start come first. When there are
+ * "Plan my route" (one day) and "Plan my week": `dayCount` days of up to
+ * `perDay` due accounts each, every day one area. Day by day, the most
+ * overdue account left (never visited first, then the oldest last visit;
+ * equally overdue: the nearest to the start) starts the day, and the due accounts nearest to it fill it. Then stops are
+ * swapped between days, or moved to a day with room, whenever that makes the
+ * week's driving shorter (only accounts already picked; none are added).
+ * Each day comes back in driving order from the start (nearest next stop,
+ * then 2-opt); the days stay in order of how overdue they are. When there are
  * not enough due accounts, the last days are short or empty.
  */
-export function planWeek<T extends RoutePoint>(start: RoutePoint, due: T[], dayCount: number, perDay: number): T[][] {
+export function planWeek<T extends RoutePoint & { lastVisit: string | null }>(start: RoutePoint, due: T[], dayCount: number, perDay: number): T[][] {
   const wanted = Math.max(1, Math.min(perDay, MAX_STOPS));
-  let left = [...due];
+  // Equally overdue (never visited, or the same day): the one nearest the start first.
+  let left = [...due].sort((a, b) => overdueFirst(a, b) || miles(start, a) - miles(start, b));
   let days: T[][] = [];
   for (let d = 0; d < dayCount; d++) {
-    const group = left.length ? pickStops(start, left, wanted) : [];
+    const seed = left[0];
+    const group = seed ? [seed, ...left.slice(1).sort((a, b) => miles(seed, a) - miles(seed, b)).slice(0, wanted - 1)] : [];
     const taken = new Set(group);
     left = left.filter((stop) => !taken.has(stop));
-    days.push(group);
+    days.push(orderStops(start, group));
   }
 
   const cost = (day: T[]) => routeMiles(start, day);
@@ -157,9 +151,8 @@ export function planWeek<T extends RoutePoint>(start: RoutePoint, due: T[], dayC
     }
   }
 
-  const nearest = (day: T[]) => (day.length ? miles(start, day[0]) : Number.POSITIVE_INFINITY);
   days = days.map((day) => orderStops(start, day));
-  return days.sort((x, y) => nearest(x) - nearest(y));
+  return days;
 }
 
 const place = (point: RoutePoint & { address?: string }) => (point.address?.trim() ? point.address.trim() : `${point.lat.toFixed(6)},${point.lng.toFixed(6)}`);
@@ -183,3 +176,12 @@ export function googleMapsLinks(start: RouteStart, stops: RouteStop[]): string[]
   }
   return links;
 }
+
+/** "Open in Maps" for one stop: Google Maps driving directions to it from wherever the phone is. */
+export function stopMapsLink(stop: { address: string; lat: number | null; lng: number | null }): string {
+  const destination = stop.address.trim() || (stop.lat !== null && stop.lng !== null ? `${stop.lat.toFixed(6)},${stop.lng.toFixed(6)}` : "");
+  return `https://www.google.com/maps/dir/?${new URLSearchParams({ api: "1", destination, travelmode: "driving" }).toString()}`;
+}
+
+/** Hackensack's centre: where a route starts while the office has no map point yet (Settings -> Bouncie -> Find on map). */
+export const HACKENSACK_CENTRE = { lat: 40.8859, lng: -74.0435 } as const;

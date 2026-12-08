@@ -198,7 +198,9 @@ step closes the linked to-do, and finishing the to-do marks the step done.
 - **Main actions:** Add visit (account, type, what you saw), filter by sub and
   status, **Not visited** list. **Vehicle stops to review**: visits that
   Bouncie made by itself wait here; **Fill in details** confirms one,
-  **Not a visit** dismisses it.
+  **Not a visit** dismisses it. **Plan my route** (today) and **Plan my
+  week** open the route planner (see Routes below); each planned stop has
+  **Open in Maps** and **Log visit**.
 - **Rule:** a Bouncie visit counts nowhere until a person confirms it.
 - **Connects to:** Last visited, At risk, check-in Not visited tiles, Reports,
   step 8 of new accounts, Bouncie.
@@ -285,14 +287,34 @@ of who got each one. (Per-account files live on the account page instead.)
 - **Main actions:** Connect Bouncie, pick who drives which vehicle, turn
   **Track visits** on per person, radius and minimum stop time, ignored places
   (the office, neighbors), **Check now**. Shows the last automatic run.
+  **Find on map** looks the office address up once and saves its point (the
+  route planner starts there).
 - **Connects to:** Visits (review queue), Map (live car tags), Equipment
   (vehicles, mileage), TV (visits this week).
 
 #### Map (`/map`) and Routes (`/routes`)
 - **Map:** accounts as pins, filters (Last visited, manager…), on-site tags,
   live company cars, directions.
-- **Routes / Plan my week:** managers plan which accounts to visit on which
-  day, saved as week plans; Muse can suggest a route.
+- **Route planner** (one planner, no Muse): **Plan my route** = today,
+  **Plan my week** = Monday to Friday (any days can be picked). Opens from
+  the Visits page, Routes and the Map.
+  - **Picks:** Active accounts not visited in X days (the same Last visited
+    rule as everywhere), **most overdue first** (never visited, then the
+    oldest visit). The most overdue account left starts each day, and the
+    due accounts nearest to it fill the day, so each day is one area.
+  - **Order:** nearest next stop from the start, then the route is
+    straightened; days are balanced so the week drives less.
+  - **Filters:** manager (you by default), stops per day, not visited in,
+    which days. **Start from:** the office, your location, or an account.
+  - **Map points:** the account's own point, else the saved geocode cache
+    for its address; no new lookups while planning. Due accounts with no map
+    point are listed by name at the bottom (fix their address).
+  - **Each stop:** Open in Maps, Log visit (the Add visit form filled in),
+    move to another day, remove; + Add stop; Open in Google Maps for the day.
+  - **Save** keeps the plan on **Routes** (`route_plans`), optionally on
+    Google Calendar. Plans never create visits (Bouncie logs the real stops).
+  - Until the office has a map point, routes start from Hackensack's centre
+    (the planner says so): Settings → Bouncie → **Find on map**.
 
 #### Portal Requests (`/portal-requests`)
 What customers sent from the portal (service requests, date changes, billing
@@ -366,7 +388,42 @@ questions, problems). Staff change the status; customers see it.
 - **Recorder:** record or upload audio → transcript + notes (summary, action
   items) → pin an action item or make a CW Now task. Audio is kept only if
   chosen.
-- **Voice / mic** in the header; **Plan my route** suggestions.
+- **Voice / mic** in the header. Muse does **not** plan routes (that is the
+  route planner on Visits / Routes / Map); it can still answer route
+  questions in chat or Drive mode with its lookups (not visited, find
+  accounts, who's free).
+- **Drive mode** (`/drive`, the **🎙 Drive** button in the header): hands-free
+  Muse for driving. Tap the big mic once; Muse listens, answers out loud and
+  listens again. Say **"stop"** / **"para"** to end. Keep the screen open (the
+  phone stops the mic when it locks or another app opens).
+  - **Questions:** the same lookups as Ask Muse, answered in one to three
+    short sentences, in English or Spanish.
+  - **Five things it can do** (voice actions, step 2):
+    - **Log a visit**: account, what you saw, visit type and date (today if
+      not said). Saved like the Visits form, with you as the manager.
+    - **CW Now to-do**: account, what needs doing, due date if said. Goes to
+      the account's sub; their team gets a text (and an email when sub
+      notices are on). The read-back says so.
+    - **Pin a paper**: the words, whose square (yours if not said, "office",
+      or a manager's name), the account if said. That manager gets a text
+      when it is not your own square; the read-back says so.
+    - **Mark a paper done**: by the account or words on it. Extra jobs and
+      CW Now to-dos are finished on their own page.
+    - **Note in an account's Updates**: never an email.
+  - **Read-back and yes:** before anything is saved, Muse reads it back
+    (the account and what will happen). Only **"yes / sí / dale / hazlo"**
+    does it, within 5 minutes; anything else drops it. If an account name
+    matches more than one, Muse asks which one first.
+  - **"Undo that" / "deshaz eso"** takes back your last one within 24 hours:
+    the visit stops counting ("Not a visit"), the to-do is cancelled, the
+    paper comes down, the done paper is pinned back, the note is hidden
+    (needs database update 114; until then a voice note can't be undone).
+    If someone changed it since, Muse says to undo it on the page.
+  - Anything else (prices, deletes, statuses, customer messages): "I can't
+    do that by voice yet."
+  - The owner turns each person on or off in **Settings → Assistants**. Every
+    action is in the Activity Log as "Muse (drive) for <person>". Hourly
+    limits per person: 30 saves, 10 that text someone.
 - **Make checklist with AI** in CW Now (from an estimate).
 
 ### 2.8 Automatic jobs (Vercel crons, `vercel.json`)
