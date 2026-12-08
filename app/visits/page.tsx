@@ -51,7 +51,12 @@ type Visit = {
   updatedAt?: string;
   /** Linked to a Bouncie vehicle stop: the 🚗 "From vehicle" tag. */
   fromVehicle?: boolean;
+  /** "Auto" = made by a Bouncie stop (in this list only once confirmed with Fill in details), "Manual" = typed in. */
+  source?: string;
 };
+
+/** Filter and sort -> Sort. "entered" (the default) = newest entered first. */
+type VisitSort = "entered" | "date" | "account";
 
 /** Filter and sort -> Source. "" = all visits. */
 type SourceFilter = "" | "vehicle" | "review";
@@ -93,6 +98,40 @@ function toISODate(value: unknown): string {
   if (!text) return "";
   const d = /^\d{4}-\d{2}-\d{2}$/.test(text) ? parseISO(text) : new Date(text);
   return Number.isNaN(d.getTime()) ? "" : toISO(d);
+}
+
+/** A time as Eastern "YYYYMMDDHHmmss" (the same form as the time in a visit ID). */
+function easternStamp(value: string): string {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    })
+      .formatToParts(d)
+      .map((part) => [part.type, part.value])
+  );
+  return `${p.year}${p.month}${p.day}${p.hour}${p.minute}${p.second}`;
+}
+
+/**
+ * When a visit was saved in the CRM, as Eastern "YYYYMMDDHHmmss", for "Newest entered first".
+ * - Bouncie visit: when someone confirmed it (Fill in details writes a full time into Updated At).
+ * - Typed-in visit: the time in its ID (VISIT-20261208163913), when that ID's day is its Created day.
+ * - Otherwise its Created day, else its visit date (old rows with no Created time). Ties: later in sheet order first.
+ */
+function enteredKey(visit: Visit): string {
+  const created = toISODate(visit.createdAt);
+  const updated = clean(visit.updatedAt);
+  if (visit.source === "Auto" && /T\d{2}:/.test(updated)) {
+    const confirmed = easternStamp(updated);
+    if (confirmed) return confirmed;
+  }
+  const fromId = /^VISIT-(\d{14})(?:-\d{1,2})?$/.exec(clean(visit.id))?.[1];
+  if (fromId && created && `${fromId.slice(0, 4)}-${fromId.slice(4, 6)}-${fromId.slice(6, 8)}` === created) return fromId;
+  const day = created || toISODate(visit.date);
+  return day ? `${day.replace(/-/g, "")}000000` : "";
 }
 
 function formatDate(value: unknown): string {
@@ -154,7 +193,7 @@ export default function VisitsPage() {
   const [filterStatus, setFilterStatus] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [sortBy, setSortBy] = useState<"recent" | "account">("recent");
+  const [sortBy, setSortBy] = useState<VisitSort>("entered");
   // Source: every visit, visits linked to a Bouncie stop, or the vehicle stops waiting for review.
   const [filterSource, setFilterSource] = useState<SourceFilter>("");
   const reviewOn = filterSource === "review";
@@ -286,6 +325,14 @@ export default function VisitsPage() {
       return true;
     });
 
+    if (sortBy === "entered") {
+      // Newest entered first; same key (or none): later in sheet order first.
+      const order = new Map(visits.map((visit, index) => [visit, index]));
+      return filtered
+        .map((visit) => ({ visit, key: enteredKey(visit), index: order.get(visit) ?? 0 }))
+        .sort((a, b) => (a.key === b.key ? b.index - a.index : a.key > b.key ? -1 : 1))
+        .map(({ visit }) => visit);
+    }
     return [...filtered].sort((a, b) => {
       if (sortBy === "account") {
         return clean(a.accountName).localeCompare(clean(b.accountName));
@@ -418,7 +465,7 @@ export default function VisitsPage() {
   }
 
   const filtersOn =
-    [filterAccount, filterSub, filterManager, filterStatus, dateFrom, dateTo, filterSource].filter(Boolean).length + (sortBy !== "recent" ? 1 : 0);
+    [filterAccount, filterSub, filterManager, filterStatus, dateFrom, dateTo, filterSource].filter(Boolean).length + (sortBy !== "entered" ? 1 : 0);
   const visibleVisits = filteredVisits.slice(0, visibleCount);
 
   // Review list: tick several stops to mark them "Not a visit" together.
@@ -869,8 +916,9 @@ export default function VisitsPage() {
         </SelectField>
         <Field label="From date" optional type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
         <Field label="To date" optional type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-        <SelectField label="Sort" value={sortBy} onChange={(e) => setSortBy(e.target.value as "recent" | "account")}>
-          <option value="recent">Most Recent</option>
+        <SelectField label="Sort" value={sortBy} onChange={(e) => setSortBy(e.target.value as VisitSort)}>
+          <option value="entered">Newest entered first</option>
+          <option value="date">Visit date (newest)</option>
           <option value="account">Account A–Z</option>
         </SelectField>
         <p className="ui-muted" role="status">
