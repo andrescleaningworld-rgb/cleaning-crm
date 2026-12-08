@@ -184,6 +184,8 @@ export async function POST(request: NextRequest) {
       action,
       lookedUp: lookups.map((lookup) => lookup.tool),
       dontKnow: honest.reply === DONT_KNOW[language],
+      // For the 🔊 voice only (Spanish or English); what Muse says is unchanged.
+      language,
     });
   } catch (error) {
     console.error("[ask-muse]", error instanceof Error ? error.message : error);

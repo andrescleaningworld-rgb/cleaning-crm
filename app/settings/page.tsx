@@ -3,6 +3,7 @@
 import { ShellTitle, Tile } from "@/app/ui";
 import { DEFAULT_FEATURE_SETTINGS, type VisitTypesSetting } from "@/lib/featureSettings";
 import TipsToggle from "./tips-toggle";
+import MuseVoiceSettings from "./muse-voice-settings";
 import Link from "next/link";
 import {
   useEffect,
@@ -970,6 +971,7 @@ export default function SettingsPage() {
           <Tile icon="note" label="Extra Services" detail="What customers can request" href="/settings/extra-services" />
           <Tile icon="status" label="Equipment Categories and Staff" href="/settings/equipment-categories" />
           {isOwner ? <Tile icon="visit" label="Activity Log" detail="Who changed what" href="/settings/activity-log" /> : null}
+          <Tile icon="key" label="Assistants" detail="Muse voice and Claude: who can use them, your voice key" href="/settings/assistants" />
           {isOwner ? <Tile icon="key" label="Markate" detail="Connect Markate, and which items are recurring" href="/settings/markate" /> : null}
           <Tile icon="visit" label="Bouncie" detail="Company vehicles log visits when they park at an account" href="/settings/bouncie" />
           <Tile icon="visit" label="Reminders & check-ins" detail="Sub insurance, at risk accounts, price reviews, customer check-in" href="/settings/reminders" />
@@ -979,6 +981,7 @@ export default function SettingsPage() {
         </div>
 
         <TipsToggle />
+        <MuseVoiceSettings />
 
         <h2 className="ui-section-title">Lists used in the app</h2>
         <p className="ui-muted">

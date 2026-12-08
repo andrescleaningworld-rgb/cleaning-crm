@@ -11,9 +11,11 @@
 // output tokens; thinking counts as output): about 665 in + 860 out (Safety
 // Kleen, Dec 7 2026) ≈ $0.0008 + $0.0037 ≈ $0.0045.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BigButton, Card } from "@/app/ui";
 import type { AccountAttention } from "@/lib/museAccountSummary";
+import SpeakButton from "./speak-button";
+import { looksSpanish, readAloudOn, speak, stopSpeaking, unlockSpeech } from "./muse-voice";
 
 /** Longer than the server's own 30 s Muse limit, so its message usually arrives first. */
 const WAIT_MS = 45_000;
@@ -21,21 +23,39 @@ const TRY_AGAIN = "The summary did not come back. Try again in a minute.";
 
 type State = { kind: "idle" } | { kind: "loading" } | { kind: "done"; summary: AccountAttention } | { kind: "error"; message: string };
 
+/** What the 🔊 reads: the same words the card shows, with its headings. */
+function summaryWords(accountName: string, summary: AccountAttention): string {
+  return [
+    `${accountName}.`,
+    `Why: ${summary.whyAttention}`,
+    `What happened last: ${summary.whatHappenedLast}`,
+    `Next actions: ${summary.nextActions.map((action, index) => `${index + 1}. ${action}`).join(" ")}`,
+  ].join("\n");
+}
+
 export default function MuseSummary({ accountId, accountName }: { accountId: string; accountName: string }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const asking = useRef<AbortController | null>(null);
+  // Leaving the panel stops Muse's voice.
+  useEffect(() => () => stopSpeaking(), []);
 
   async function ask() {
     asking.current?.abort();
     const controller = new AbortController();
     asking.current = controller;
     const timer = setTimeout(() => controller.abort(), WAIT_MS);
+    // iPhone: speech starts only from a tap, so "Read replies aloud" can speak the summary when it comes.
+    unlockSpeech();
     setState({ kind: "loading" });
     try {
       const response = await fetch(`/api/account-ai-summary?accountId=${encodeURIComponent(accountId)}`, { cache: "no-store", signal: controller.signal });
       const data = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string; summary?: AccountAttention };
       if (asking.current !== controller) return;
       setState(data.success && data.summary ? { kind: "done", summary: data.summary } : { kind: "error", message: data.error || TRY_AGAIN });
+      if (data.success && data.summary && (await readAloudOn())) {
+        const words = summaryWords(accountName, data.summary);
+        void speak(words, looksSpanish(words) ? "es" : "en", `summary-${accountId}`);
+      }
     } catch {
       if (asking.current !== controller) return;
       setState({ kind: "error", message: controller.signal.aborted ? "The summary took too long. Try again in a minute." : TRY_AGAIN });
@@ -67,6 +87,11 @@ export default function MuseSummary({ accountId, accountName }: { accountId: str
                     <li key={index}>{action}</li>
                   ))}
                 </ol>
+                <SpeakButton
+                  id={`summary-${accountId}`}
+                  text={summaryWords(accountName, state.summary)}
+                  language={looksSpanish(summaryWords(accountName, state.summary)) ? "es" : "en"}
+                />
                 <p className="ui-muted ai-summary-note">Made by Muse (AI) from this account&apos;s records. Check before acting.</p>
               </>
             ) : null}

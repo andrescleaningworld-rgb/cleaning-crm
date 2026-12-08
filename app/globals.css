@@ -6108,6 +6108,15 @@ html[data-tv-mode] body > div:not(.cw-app-shell) {
   font-size: 16px;
 }
 
+/* 🔊 Listen on a Muse reply or summary (app/components/speak-button.tsx): small, under the words. */
+.muse-speak {
+  min-height: 40px;
+  padding: 6px 14px;
+  margin: 0 0 8px;
+  font-size: 16px;
+  gap: 6px;
+}
+
 .ask-muse-help a {
   font-weight: 700;
 }

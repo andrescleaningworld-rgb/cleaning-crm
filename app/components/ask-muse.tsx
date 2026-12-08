@@ -18,6 +18,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { BigButton, Sheet } from "@/app/ui";
 import { CwNowAddSheet } from "@/app/board/cw-now-task";
 import type { PickedAccount } from "./AccountPickerField";
+import SpeakButton from "./speak-button";
+import { looksSpanish, readAloudOn, speak, stopSpeaking, unlockSpeech } from "./muse-voice";
 
 type Proposal =
   | { type: "open"; href: string; label: string }
@@ -27,7 +29,17 @@ type Proposal =
 
 type Message =
   | { who: "me"; text: string }
-  | { who: "muse"; text: string; help: { id: string; title: string }[]; action: Proposal | null; actionState?: "yes" | "no" | "busy" | "failed"; note?: string };
+  | {
+      who: "muse";
+      text: string;
+      help: { id: string; title: string }[];
+      action: Proposal | null;
+      actionState?: "yes" | "no" | "busy" | "failed";
+      note?: string;
+      /** For the 🔊 voice: the reply's language and its own id. */
+      language?: "en" | "es";
+      sid?: string;
+    };
 
 const KEY = "cwAskMuse";
 const MAX_KEPT = 30;
@@ -74,6 +86,10 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
   const end = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => setMessages(readKept()), []);
+  // Closing the panel stops Muse's voice.
+  useEffect(() => {
+    if (!open) stopSpeaking();
+  }, [open]);
   useEffect(() => {
     try {
       window.sessionStorage.setItem(KEY, JSON.stringify(messages.slice(-MAX_KEPT)));
@@ -89,6 +105,8 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
   async function ask() {
     const text = question.trim();
     if (!text || busy) return;
+    // iPhone: speech starts only from a tap, so "Read replies aloud" can speak the answer when it comes.
+    unlockSpeech();
     setError("");
     setBusy(true);
     const history = messages.slice(-6).map((m) => ({ who: m.who, text: m.text }));
@@ -100,9 +118,20 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: text, pathname, accountId: account?.id ?? "", history }),
       });
-      const data = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string; reply?: string; help?: { id: string; title: string }[]; action?: Proposal | null };
+      const data = (await response.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+        reply?: string;
+        help?: { id: string; title: string }[];
+        action?: Proposal | null;
+        language?: "en" | "es";
+      };
       if (!data.success || !data.reply) throw new Error(data.error || "Muse did not answer. Try again in a minute.");
-      setMessages((current) => [...current, { who: "muse", text: data.reply ?? "", help: data.help ?? [], action: data.action ?? null }]);
+      const reply = data.reply;
+      const language = data.language === "es" ? "es" : "en";
+      const sid = `ask-${Date.now()}`;
+      setMessages((current) => [...current, { who: "muse", text: reply, help: data.help ?? [], action: data.action ?? null, language, sid }]);
+      if (await readAloudOn()) void speak(reply, language, sid);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Muse did not answer. Check the signal and try again.");
       setQuestion(text);
@@ -176,6 +205,7 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
                   <p>
                     <Words text={message.text} />
                   </p>
+                  <SpeakButton id={message.sid ?? `ask-old-${index}`} text={message.text} language={message.language ?? (looksSpanish(message.text) ? "es" : "en")} />
                   {message.help.length ? (
                     <p className="ask-muse-help">
                       From Help:{" "}

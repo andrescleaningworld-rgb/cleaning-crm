@@ -67,6 +67,16 @@ export type CrewShiftsSetting = { missedHours: number };
  */
 export type EmailBlastSetting = { limitOn: boolean; dailyLimit: number };
 
+/**
+ * Muse's speaking voice (browser speech, app/components/muse-voice.ts). Owner
+ * only. A voice name ("" = the best female voice on that device); names are
+ * kept to their first 40 letters and matched by their start. speed: percent.
+ */
+export type MuseVoiceSetting = { enVoice: string; esVoice: string; speed: number };
+
+/** Who has "Read replies aloud" on (manager_accounts ids). Each person sets only their own. */
+export type MuseReadAloudSetting = { on: string[] };
+
 export type FeatureSettings = {
   subInsurancePortal: SubInsurancePortalSetting;
   atRisk: AtRiskSetting;
@@ -78,6 +88,8 @@ export type FeatureSettings = {
   customerComplaintLoop: CustomerComplaintLoopSetting;
   crewShifts: CrewShiftsSetting;
   emailBlast: EmailBlastSetting;
+  museVoice: MuseVoiceSetting;
+  museReadAloud: MuseReadAloudSetting;
 };
 
 export type FeatureSettingKey = keyof FeatureSettings;
@@ -107,6 +119,9 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   crewShifts: { missedHours: 2 },
   // Resend free plan: 100 a day for every email the CRM sends; 90 leaves room for the rest.
   emailBlast: { limitOn: true, dailyLimit: 90 },
+  museVoice: { enVoice: "", esVoice: "", speed: 100 },
+  // Off by default for everyone.
+  museReadAloud: { on: [] },
 };
 
 export const FEATURE_SETTING_KEYS = Object.keys(DEFAULT_FEATURE_SETTINGS) as FeatureSettingKey[];
