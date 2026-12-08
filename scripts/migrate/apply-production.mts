@@ -5,6 +5,9 @@
 //
 //   npx tsx scripts/migrate/apply-production.mts            list applied / pending; change nothing
 //   npx tsx scripts/migrate/apply-production.mts --apply    apply what is pending
+//   npx tsx scripts/migrate/apply-production.mts --apply --only 113_assistant_actions.sql
+//       apply that one file only; every other pending file stays pending
+//       (e.g. 112, held until about Jan 8 2027)
 //
 // Take a Neon backup branch first. The address comes from
 // .env.production.local (lib/production.mjs); it is never printed.
@@ -16,6 +19,12 @@ import { REPO_ROOT } from "./lib/env.mjs";
 import { productionUrl } from "./lib/production.mjs";
 
 const apply = process.argv.includes("--apply");
+const onlyAt = process.argv.indexOf("--only");
+const only = onlyAt >= 0 ? String(process.argv[onlyAt + 1] ?? "") : "";
+if (onlyAt >= 0 && !/^\d{3}_.+\.sql$/.test(only)) {
+  console.error("--only needs a file name, e.g. --only 113_assistant_actions.sql. Nothing was changed.");
+  process.exit(1);
+}
 const sql = neon(productionUrl());
 const MIGRATIONS_DIR = path.join(REPO_ROOT, "db", "migrations");
 
@@ -37,7 +46,11 @@ function splitStatements(text: string): string[] {
   return statements.map((s) => s.trim()).filter((s) => s.split("\n").some((l) => l.trim() && !l.trim().startsWith("--")));
 }
 
-console.log(`PRODUCTION database. ${apply ? "Applying what is pending." : "Status only: nothing is changed."}`);
+console.log(`PRODUCTION database. ${apply ? (only ? `Applying ${only} only.` : "Applying what is pending.") : "Status only: nothing is changed."}`);
+if (only && !fs.readdirSync(MIGRATIONS_DIR).includes(only)) {
+  console.error(`--only: there is no file ${only}. Nothing was changed.`);
+  process.exit(1);
+}
 const has = (await sql`SELECT to_regclass('public.schema_migrations') IS NOT NULL AS ok`) as { ok: boolean }[];
 if (!has[0].ok) {
   if (!apply) console.log("There is no schema_migrations table yet: every file below is pending.");
@@ -61,8 +74,8 @@ for (const filename of files) {
     console.log(`applied  ${filename}`);
     continue;
   }
-  if (!apply) {
-    console.log(`pending  ${filename}`);
+  if (!apply || (only && filename !== only)) {
+    console.log(`pending  ${filename}${apply ? "  (left alone: --only)" : ""}`);
     continue;
   }
   const statements = splitStatements(text);
