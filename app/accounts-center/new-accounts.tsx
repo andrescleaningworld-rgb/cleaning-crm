@@ -102,9 +102,15 @@ export default function NewAccountsBoard() {
               <ul className="ui-acct-list">
                 {shown.map((flow) => {
                   const step = FLOW_STEPS[flow.view.index];
+                  // Step 8: the card is the list item, so the follow-up box sits inside its border, under the link.
+                  const followUp = flow.view.step === "followUp";
+                  const problem = flow.view.red ? "ui-acct-problem" : "";
                   return (
-                    <li key={flow.accountId}>
-                      <Link href={`/accounts/${encodeURIComponent(flow.accountId)}`} className={`ui-acct ui-acct-link ${flow.view.red ? "ui-acct-problem" : ""}`.trim()}>
+                    <li key={flow.accountId} className={followUp ? `ui-acct ui-acct-stack ${problem}`.trim() : undefined}>
+                      <Link
+                        href={`/accounts/${encodeURIComponent(flow.accountId)}`}
+                        className={followUp ? "ui-acct-stack-link" : `ui-acct ui-acct-link ${problem}`.trim()}
+                      >
                         <span className="ui-acct-name">{flow.accountName || flow.accountId}</span>
                         <span className="ui-actions-row">
                           <AccountBadge accountId={flow.accountId} />
@@ -120,8 +126,8 @@ export default function NewAccountsBoard() {
                         <span className="ui-acct-line">{flow.manager ? `Manager: ${flow.manager}` : "No manager yet"}</span>
                         {flow.view.stuckNote ? <span className="ui-acct-line ui-clamp">Stuck: {flow.view.stuckNote}</span> : null}
                       </Link>
-                      {/* Step 8: the quick ways to finish it (outside the card link, so the buttons work). */}
-                      {flow.view.step === "followUp" ? <FollowUpBox accountId={flow.accountId} accountName={flow.accountName} onDone={() => void load()} /> : null}
+                      {/* Step 8: the quick ways to finish it (outside the link, so the buttons work; inside the card). */}
+                      {followUp ? <FollowUpBox accountId={flow.accountId} accountName={flow.accountName} onDone={() => void load()} /> : null}
                     </li>
                   );
                 })}

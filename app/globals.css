@@ -3696,6 +3696,58 @@ a.ui-acct-link:active {
   transform: scale(0.985);
 }
 
+/* A card with buttons under its link (New accounts, step 8): the list item is
+   the card, so it grows to fit them. Normal flow only: no fixed height. */
+.ui-acct.ui-acct-stack {
+  height: auto;
+  gap: 12px;
+}
+
+a.ui-acct-stack-link {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ui-ink);
+  text-decoration: none;
+}
+
+.ui-acct-stack:has(> a.ui-acct-stack-link:hover) {
+  border-color: var(--ui-navy);
+}
+
+.ui-acct-stack.ui-acct-problem:has(> a.ui-acct-stack-link:hover) {
+  border-color: var(--ui-bad);
+}
+
+/* Step 8 follow-up box (app/components/follow-up-box.tsx): account page,
+   New accounts card, Pin Board popup. */
+.follow-up-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ui-acct-stack .follow-up-box {
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.follow-up-visited {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--ui-r-control);
+  background: var(--ui-good-soft);
+}
+
+.follow-up-box p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 a.ui-acct-link.ui-acct-problem:hover {
   border-color: var(--ui-bad);
 }
