@@ -16,9 +16,11 @@
 //                apart = ONE sale. (A weekly repeat is 7 days apart: one
 //                sale per visit.)
 //   Amounts      before tax.
-//   Matching     CRM accounts only: one account with the same name, else one
-//                with the same street + zip; anything else waits in "Needs a
-//                match". Accounts are never created.
+//   Matching     CRM accounts only: one account with the same name; several
+//                with that name, the one at the same street + zip. A
+//                different name at the same address is NOT a match (AME
+//                Industrial Realty is not AME Inc.): it waits in "Needs a
+//                match", like anything else. Accounts are never created.
 //   Done         Completed / Closed / Invoiced in Markate, or the scheduled
 //                day has passed (and it was not Withdrawn).
 
@@ -249,8 +251,9 @@ export const streetOf = (candidate: Pick<Candidate, "address">) => streetKey(can
 
 /**
  * Which CRM account: a match staff picked before (same customer + street),
- * else exactly one account with the same name, else exactly one with the
- * same street + zip. Never a guess: otherwise "Needs a match" with why.
+ * else exactly one account with the same name (several with that name: the
+ * one at the same street + zip). A different name at the same street + zip
+ * is never a match. Never a guess: otherwise "Needs a match" with why.
  */
 export function matchAccount(candidate: Pick<Candidate, "customerId" | "customerName" | "address">, accounts: CrmAccount[], remembered: Map<string, string>): Match {
   const byId = new Map(accounts.map((account) => [account.id, account]));
@@ -266,11 +269,17 @@ export function matchAccount(candidate: Pick<Candidate, "customerId" | "customer
   const zip = zipOf(candidate.address);
   const byStreet = street && zip ? accounts.filter((account) => streetKey(account.address) === street && zipOf(account.zip, account.address) === zip) : [];
   // Several accounts with the name: the street + zip may pick one of them.
-  const both = byName.length > 1 ? byStreet.filter((account) => byName.includes(account)) : byStreet;
-  if (both.length === 1) return { accountId: both[0].id, accountName: both[0].name, why: "street" };
+  // The street alone never matches: a different customer can share the address.
+  if (byName.length > 1) {
+    const both = byStreet.filter((account) => byName.includes(account));
+    if (both.length === 1) return { accountId: both[0].id, accountName: both[0].name, why: "street" };
+    return { needs: `${byName.length} accounts are named "${candidate.customerName}"` };
+  }
 
-  if (byName.length > 1) return { needs: `${byName.length} accounts are named "${candidate.customerName}"` };
-  if (both.length > 1) return { needs: `${both.length} accounts are at ${candidate.address}` };
+  if (byStreet.length > 0) {
+    const names = byStreet.slice(0, 3).map((account) => account.name).join(", ");
+    return { needs: `Same street + zip as ${names}, but a different name. Pick the account, or Skip if it is a different customer` };
+  }
   if (!street || !zip) return { needs: "No account with this name, and Markate has no full street + zip" };
   return { needs: "No account with this name or street + zip" };
 }
