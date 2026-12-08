@@ -10,7 +10,7 @@ import SubCenterScheduleAsk from "./schedule-ask";
 import ScorePull from "./score-pull";
 import { Screen, Tabs } from "@/app/ui";
 import { InsuranceCenter } from "@/app/components/sub-insurance";
-// Team Hub tab hidden 2026-09-24 (Crew Link replaces it); ./team-hub.tsx kept.
+// The old Team Hub tab was removed in Dec 2026 (CW Now replaced it).
 
 // The Activity Log tab moved to Settings -> Activity Log -> Subs (owner only); an old "activity" tab falls back to Subs.
 type CenterTab = "subs" | "ranking" | "schedules" | "toSet" | "coverage" | "insurance";

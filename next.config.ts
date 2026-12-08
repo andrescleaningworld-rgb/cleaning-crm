@@ -77,6 +77,10 @@ const nextConfig: NextConfig = {
       // One customer portal. The older phone-only pages are gone; their addresses open the login.
       { source: "/customer-portal", destination: "/portal/login", permanent: false },
       { source: "/customer-portal/:path*", destination: "/portal/login", permanent: false },
+      // Team Hub (the old crew app) was removed in Dec 2026; CW Now replaced it.
+      // Old crew links and home-screen icons land on the home page, not an error.
+      { source: "/team-hub", destination: "/", permanent: false },
+      { source: "/team-hub/:path*", destination: "/", permanent: false },
     ];
   },
   // The Photos page asks Next's image resizer for small thumbnails of files

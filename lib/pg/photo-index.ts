@@ -102,16 +102,15 @@ const SOURCES: { name: string; sql: string }[] = [
       ON CONFLICT (source_key) DO NOTHING`,
   },
   {
-    // Crew problem reports (Team Hub and Crew Link): Blob, hub_photos on a hub_issue.
+    // CW Now crew problem reports: Blob, hub_photos on a hub_issue.
     name: "Crew problem photos",
     sql: `${INSERT}
-      SELECT 'hub:' || hp.id, 'blob', hp.blob_url, COALESCE(i.crew_link_account_id, s.account_id, ''), COALESCE(a.account_name, s.label, ''),
+      SELECT 'hub:' || hp.id, 'blob', hp.blob_url, COALESCE(i.crew_link_account_id, ''), COALESCE(a.account_name, ''),
         'Crew problem', '', 'crew-problem', i.id::text, 'Open Crew Link problems', '/accounts-center?tab=team-hub',
         COALESCE(NULLIF(i.reporter_name, ''), 'Crew'), hp.created_at, true
       FROM hub_photos hp
       JOIN hub_issues i ON hp.parent_type = 'issue' AND i.id = hp.parent_id
-      LEFT JOIN hub_sites s ON s.id = i.site_id
-      LEFT JOIN accounts a ON a.id = COALESCE(i.crew_link_account_id, s.account_id)
+      LEFT JOIN accounts a ON a.id = i.crew_link_account_id
       WHERE btrim(hp.blob_url) <> ''
       ON CONFLICT (source_key) DO NOTHING`,
   },

@@ -1,6 +1,5 @@
-// One email path for new supply orders and problem reports, shared by the
-// Team Hub crew app and Crew Link (docs/crew-link-spec.md §7). Translates
-// the worker's note first (SHARED TRANSLATION, docs/team-hub-spec.md §12),
+// One email path for new CW Now (Crew Link) supply orders and problem
+// reports (docs/crew-link-spec.md §7). Translates the crew's note first (SHARED TRANSLATION, docs/team-hub-spec.md §12),
 // stores the English + detected language on the row, then emails info@/
 // crm@ with English on top and the original below. Callers wrap this in
 // waitUntil so the crew's "Send" never waits on translation or email.
@@ -15,11 +14,9 @@ import {
   type TeamHubSupplyOrderLine,
 } from "@/lib/teamHubDb";
 
-// Where the order/problem came from. Team Hub: site label + crew name +
-// the signed-in worker. Crew Link: the name the person typed.
-export type CrewNotificationSource =
-  | { kind: "team-hub"; siteLabel: string; crewName: string; workerName: string }
-  | { kind: "crew-link"; reporterName: string };
+// Where the order/problem came from: the name the person typed in CW Now.
+// (The old Team Hub crew app, removed Dec 2026, was the other kind.)
+export type CrewNotificationSource = { kind: "crew-link"; reporterName: string };
 
 async function translateNote(note: string, save: (english: string, lang: string) => Promise<void>): Promise<string> {
   if (!note) return note;
@@ -35,16 +32,11 @@ function noteLines(note: string, englishNote: string): string[] {
 }
 
 function sourceLines(source: CrewNotificationSource, createdAt: string): string[] {
-  const who =
-    source.kind === "team-hub"
-      ? [`Crew: ${source.crewName}`, `Reported by: ${source.workerName}`]
-      : ["From: CW Now", `Reported by: ${source.reporterName}`];
-  return [...who, `When: ${formatCrewDateTime(createdAt)} (Eastern)`];
+  return ["From: CW Now", `Reported by: ${source.reporterName}`, `When: ${formatCrewDateTime(createdAt)} (Eastern)`];
 }
 
-function adminLink(origin: string, accountId: string, source: CrewNotificationSource): string {
-  const url = `${origin}/accounts/${encodeURIComponent(accountId)}`;
-  return source.kind === "team-hub" ? `Team Hub tab: ${url}?tab=team-hub` : `Account page (CW Now): ${url}`;
+function adminLink(origin: string, accountId: string): string {
+  return `Account page (CW Now): ${origin}/accounts/${encodeURIComponent(accountId)}`;
 }
 
 export async function notifyNewSupplyOrder(input: {
@@ -54,7 +46,7 @@ export async function notifyNewSupplyOrder(input: {
   createdAt: string;
   accountId: string;
   note: string;
-  // Crew Link write-in ("Other supplies not on the list"); Team Hub has none.
+  // CW Now write-in ("Other supplies not on the list").
   otherItems?: string | null;
   lines: Pick<TeamHubSupplyOrderLine, "itemName" | "qty" | "unit">[];
   origin: string;
@@ -64,10 +56,7 @@ export async function notifyNewSupplyOrder(input: {
   );
   const account = await lookupAccountSummary(input.accountId);
   const accountName = account?.accountName ?? input.accountId;
-  const subject =
-    input.source.kind === "team-hub"
-      ? `Team Hub: new supply order — ${input.source.siteLabel}`
-      : `CW Now: new supply order — ${accountName}`;
+  const subject = `CW Now: new supply order — ${accountName}`;
 
   await sendInternalNotification(subject, [
     `Account: ${accountName}`,
@@ -75,7 +64,7 @@ export async function notifyNewSupplyOrder(input: {
     ...input.lines.map((l) => `${l.itemName} x${l.qty} ${l.unit}`),
     ...(input.otherItems ? [`Other supplies: ${input.otherItems}`] : []),
     ...noteLines(input.note, englishNote),
-    adminLink(input.origin, input.accountId, input.source),
+    adminLink(input.origin, input.accountId),
   ]);
 }
 
@@ -94,10 +83,7 @@ export async function notifyNewProblem(input: {
   );
   const account = await lookupAccountSummary(input.accountId);
   const accountName = account?.accountName ?? input.accountId;
-  const subject =
-    input.source.kind === "team-hub"
-      ? `Team Hub: new problem reported — ${input.source.siteLabel}`
-      : `CW Now: new problem reported — ${accountName}`;
+  const subject = `CW Now: new problem reported — ${accountName}`;
 
   await sendInternalNotification(subject, [
     `Account: ${accountName}`,
@@ -106,6 +92,6 @@ export async function notifyNewProblem(input: {
     ...noteLines(input.note, englishNote),
     // A private file's link opens after logging in to the CRM (lib/files.ts).
     input.photoUrls.length > 0 ? `Photos: ${input.photoUrls.map((url) => absoluteFileLink(input.origin, url)).join(", ")}` : "No photos.",
-    adminLink(input.origin, input.accountId, input.source),
+    adminLink(input.origin, input.accountId),
   ]);
 }

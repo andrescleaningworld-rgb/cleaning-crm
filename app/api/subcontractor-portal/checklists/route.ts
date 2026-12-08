@@ -1,4 +1,4 @@
-// Subcontractor portal — Crew Link / Team Hub checklists and problem
+// Subcontractor portal — CW Now (Crew Link) checklists and problem
 // reports for ONE of the signed-in sub's accounts. Read-only (GET only).
 // proxy.ts leaves /api/subcontractor-portal public, so this route checks the
 // sub_session itself (same pattern as ./equipment/route.ts) and then the one
@@ -7,14 +7,13 @@
 // no hint about whether the account exists.
 //   ?accountId=X                   → { checklists, problems }
 //   ?accountId=X&submissionId=N    → Crew Link checklist, filled in
-//   ?accountId=X&runId=N           → Team Hub run, filled in
+//   ?accountId=X&runId=N           → 404 (old Team Hub runs, removed Dec 2026)
 import { filesJson } from "@/lib/files";
 import { NextRequest } from "next/server";
 import { getIronSession } from "iron-session";
 import { subSessionOptions, type SubSessionData } from "@/lib/subSession";
 import {
   getCrewLinkChecklistDetail,
-  getTeamHubRunDetail,
   listChecklistsForAccount,
   listProblemsForAccount,
   subCanSeeAccount,
@@ -34,11 +33,8 @@ export async function GET(request: NextRequest) {
     }
 
     const submissionId = Number(params.get("submissionId"));
-    const runId = Number(params.get("runId"));
     if (params.has("submissionId") || params.has("runId")) {
-      const detail = params.has("submissionId")
-        ? Number.isInteger(submissionId) ? await getCrewLinkChecklistDetail(accountId, submissionId) : null
-        : Number.isInteger(runId) ? await getTeamHubRunDetail(accountId, runId) : null;
+      const detail = params.has("submissionId") && Number.isInteger(submissionId) ? await getCrewLinkChecklistDetail(accountId, submissionId) : null;
       if (!detail) return filesJson({ success: false, error: "Checklist not found." }, { status: 404 });
       return filesJson({ success: true, detail });
     }

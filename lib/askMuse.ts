@@ -102,7 +102,6 @@ const STATIC_PAGES = [
   "/settings/reminders",
   "/settings/site-survey",
   "/settings/team",
-  "/settings/team-hub-libraries",
   "/sub-center",
   "/sub-schedules",
   "/subcontractors",

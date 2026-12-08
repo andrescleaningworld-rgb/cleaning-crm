@@ -50,11 +50,10 @@ const CREW_SOURCE = `
          COALESCE(a.id, '') AS account_id, COALESCE(btrim(a.account_name), '') AS account_name,
          COALESCE(NULLIF(btrim(mg.name), ''), btrim(a.manager_raw), '') AS manager,
          COALESCE(NULLIF(btrim(i.reporter_name), ''), 'Crew') AS who, i.created_at AS since,
-         CASE WHEN a.id IS NULL THEN '/accounts-center' ELSE '/accounts/' || a.id || CASE WHEN i.site_id IS NULL THEN '' ELSE '?tab=team-hub' END END AS href,
+         CASE WHEN a.id IS NULL THEN '/accounts-center' ELSE '/accounts/' || a.id END AS href,
          ${MANAGER_SQUARE} AS square
   FROM hub_issues i
-  LEFT JOIN hub_sites hs ON hs.id = i.site_id
-  LEFT JOIN accounts a ON a.id = COALESCE(i.crew_link_account_id, hs.account_id)
+  LEFT JOIN accounts a ON a.id = i.crew_link_account_id
   LEFT JOIN managers mg ON mg.id = a.manager_id
   WHERE i.status = 'open' AND i.created_at >= '${PROBLEMS_START}'::timestamptz AND (to_jsonb(a)->>'deleted_at') IS NULL`;
 

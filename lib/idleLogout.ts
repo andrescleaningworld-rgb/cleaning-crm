@@ -19,6 +19,6 @@ export function idleStep(now: number, lastActive: number): IdleStep {
 
 // Never logged out here: the login page, the office TV (it must stay up all
 // day), and the no-login pages used by crews and customers.
-const NOT_WATCHED = ["/login", "/board/tv", "/porter", "/team-hub", "/equipment-check", "/checkin", "/sub-packet"];
+const NOT_WATCHED = ["/login", "/board/tv", "/porter", "/equipment-check", "/checkin", "/sub-packet"];
 
 export const idleWatched = (pathname: string) => !NOT_WATCHED.some((path) => pathname === path || pathname.startsWith(`${path}/`));

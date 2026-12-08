@@ -235,12 +235,12 @@ async function runSync(): Promise<void> {
       AND (h.data->>'count' IS DISTINCT FROM g.lines::text OR h.board_done_by = 'Closed in Supply Orders')
   `);
 
-  // 5. Supply orders a crew placed from the Crew Link or the Team Hub.
+  // 5. Supply orders a crew placed from CW Now.
   const crewNotDeleted = await notDeleted("o");
   await sql.query(`
     INSERT INTO handoff_items (kind, item_id, title, account_id, account_name, manager, step, step_since, data, created_by, board_pinned_at)
     SELECT 'supply', 'crew-' || o.id::text, COALESCE(NULLIF(btrim(a.account_name), ''), 'Supply order'),
-           COALESCE(o.crew_link_account_id, s.account_id, ''), COALESCE(btrim(a.account_name), ''),
+           COALESCE(o.crew_link_account_id, ''), COALESCE(btrim(a.account_name), ''),
            COALESCE(NULLIF(btrim(m.name), ''), a.manager_raw, ''), 'open', o.created_at,
            jsonb_build_object(
              'items', left(COALESCE(l.items, ''), 600), 'count', COALESCE(l.lines, 0)::text,
@@ -248,8 +248,7 @@ async function runSync(): Promise<void> {
            ),
            COALESCE(o.reporter_name, ''), o.created_at
     FROM supply_orders o
-    LEFT JOIN hub_sites s ON s.id = o.site_id
-    LEFT JOIN accounts a ON a.id = COALESCE(o.crew_link_account_id, s.account_id)
+    LEFT JOIN accounts a ON a.id = o.crew_link_account_id
     LEFT JOIN managers m ON m.id = a.manager_id
     LEFT JOIN LATERAL (
       SELECT count(*) AS lines, string_agg(sl.qty::text || ' ' || si.name, ', ' ORDER BY si.name) AS items

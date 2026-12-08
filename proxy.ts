@@ -65,31 +65,20 @@ const PUBLIC_PATHS = [
   // must stay behind the normal admin cookie gate.
   "/porter",
   "/api/porter-checklist",
-  // Team Hub crew-facing link (Phase 1) — no-login, token+PIN gated inside
-  // the route/page itself (self-checking, same pattern as
-  // /api/subcontractor-portal above). Exact-or-subpath via matchesPath, so
-  // this can never also make "/settings", "/site-links", etc. public (the
-  // "/s" startsWith bug flagged in docs/team-hub-spec.md §6 doesn't apply
-  // here since matchesPath already requires an exact match or a "/" boundary).
-  "/team-hub",
-  "/api/team-hub",
-  // Static PWA assets for the above — sibling paths, not sub-paths of
-  // "/team-hub" (no "/team-hub/" prefix match), so they need their own
-  // entries. Same reasoning as the existing individual /sw.js,
-  // /manifest.json, and logo entries above: this app lists each public
-  // static asset explicitly rather than allowlisting all of /public.
+  // Home-screen icons of the Equipment Check tablet app below (the folder
+  // kept the name of the old Team Hub crew app, removed Dec 2026; its old
+  // /team-hub links are redirected to "/" in next.config.ts). This app lists
+  // each public static asset explicitly rather than allowlisting all of /public.
   "/team-hub-icons",
-  "/team-hub-sw.js",
   // Equipment Check tablet app (docs/equipment-check-spec.md) — no-login,
   // gated by the secret link key + personal PIN inside each route/page.
   // Same exact-or-subpath match, so "/equipment" (admin) stays gated.
-  // Reuses /team-hub-icons above for its home-screen icon.
+  // Uses /team-hub-icons above for its home-screen icon.
   "/equipment-check",
   "/api/equipment-check",
   // Vercel Cron invokes these with no cookies at all — self-gated on
   // CRON_SECRET inside each route (same self-checking pattern
   // /api/subcontractor-portal already uses), not the admin session cookie.
-  // Phase 6: app/api/cron/team-hub-checklist-alerts/route.ts.
   "/api/cron",
   // Muse, Andres's voice agent: CW Now to-dos (list, add, cancel). Self-gated
   // on MUSE_API_TOKEN inside app/api/muse (Bearer token), same pattern as

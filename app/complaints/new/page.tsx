@@ -250,7 +250,7 @@ function NewComplaintPageContent() {
   const urlAccountName =
     cleanText(searchParams.get("accountName")) ||
     cleanText(searchParams.get("account"));
-  // Team Hub's "Promote to complaint" link (app/accounts/[id]/team-hub-tab.tsx)
+  // CW Now's "Promote to complaint" link (app/components/crew-problems.tsx)
   // prefills the issue description this way — manual-only, never auto-saved.
   const urlIssue = cleanText(searchParams.get("issue"));
   const router = useRouter();

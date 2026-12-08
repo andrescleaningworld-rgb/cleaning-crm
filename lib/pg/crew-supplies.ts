@@ -17,7 +17,7 @@
 // How crews place an order is not changed here (lib/teamHubDb.ts).
 
 import { getSql } from "@/lib/db";
-import { getSupplyOrderById, getTeamHubSiteById, type TeamHubSupplyOrderStatus } from "@/lib/teamHubDb";
+import { getSupplyOrderById, type TeamHubSupplyOrderStatus } from "@/lib/teamHubDb";
 import { lookupAccountSummaries } from "@/lib/teamHubAccountLookup";
 import { notDeleted } from "@/lib/pg/supply-deleted";
 
@@ -235,7 +235,8 @@ export async function getCrewOrderDetail(orderId: number): Promise<CrewOrderDeta
   const order = await getSupplyOrderById(orderId);
   if (!order) return null;
   const sql = getSql();
-  const accountId = order.crewLinkAccountId ?? (order.siteId !== null ? ((await getTeamHubSiteById(order.siteId))?.accountId ?? "") : "");
+  // An order from the old Team Hub app (no crew_link_account_id) has no account any more.
+  const accountId = order.crewLinkAccountId ?? "";
   const [extra, edits, names, addable] = await Promise.all([
     sql`SELECT edited_by, edited_at, original_request FROM supply_orders WHERE id = ${orderId}` as unknown as Promise<{ edited_by: string | null; edited_at: string | Date | null; original_request: OriginalRequest | null }[]>,
     sql`SELECT edited_by, edited_at, changes FROM supply_order_edits WHERE order_id = ${orderId} ORDER BY edited_at DESC, id DESC` as unknown as Promise<{ edited_by: string; edited_at: string | Date; changes: unknown }[]>,

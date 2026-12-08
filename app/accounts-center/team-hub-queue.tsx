@@ -1,9 +1,8 @@
 "use client";
 
-// Phase 6 (docs/team-hub-spec.md): staff queue — open problems the crews
-// sent, across EVERY account. Reuses the per-issue admin action
-// (/api/admin/team-hub/issues). Crew Link rows (docs/crew-link-spec.md) share
-// this one queue; they're tagged "Crew Link" and link to the account page.
+// The Accounts center "CW Now" tab: open problems CW Now crews sent, across
+// EVERY account (/api/admin/team-hub/queue; the addresses keep the name of
+// the old Team Hub app, removed Dec 2026). Each row links to its account.
 // Supply orders are not here: every order is in the one Supply Orders inbox
 // (lib/pg/shelves.ts), and this queue links there.
 import Link from "next/link";
@@ -15,13 +14,12 @@ import CrewSkips from "./crew-skips";
 
 type QueueSource = "team-hub" | "crew-link";
 
-function accountHref(accountId: string, source: QueueSource): string {
-  const base = `/accounts/${encodeURIComponent(accountId)}`;
-  return source === "crew-link" ? base : `${base}?tab=team-hub`;
+function accountHref(accountId: string): string {
+  return `/accounts/${encodeURIComponent(accountId)}`;
 }
 
-function sourceLine(row: { source: QueueSource; siteLabel: string; crewName: string }): string {
-  return row.source === "crew-link" ? "CW Now" : `${row.siteLabel} · ${row.crewName}`;
+function sourceLine(): string {
+  return "CW Now";
 }
 
 type QueueIssue = {
@@ -96,11 +94,11 @@ export default function TeamHubStaffQueue() {
             <div className="ui-stack">
               {issues.map((issue) => (
                 <div key={issue.id} className="ui-stat">
-                  <Link href={accountHref(issue.accountId, issue.source)} className="ui-table-rowlink">
+                  <Link href={accountHref(issue.accountId)} className="ui-table-rowlink">
                     {accountNames[issue.accountId] ?? issue.accountId}
                   </Link>
                   <p className="ui-muted">
-                    {sourceLine(issue)} · {issue.category}
+                    {sourceLine()} · {issue.category}
                     {issue.runId ? " · during a checklist run" : ""}
                   </p>
                   {issue.note && (

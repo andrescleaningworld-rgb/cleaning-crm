@@ -1,5 +1,5 @@
 // Spanish + Portuguese for crew-facing CONTENT (checklist tabs/sections/
-// items, Team Hub library items and rounds, supply items) — stored in
+// items, supply items) — stored in
 // Postgres content_translations, keyed by the normalized English text
 // (lib/translationKey.ts), so an unchanged text is never translated twice.
 // A manager's correction (manual_text) always wins over the automatic
@@ -35,14 +35,11 @@ function addSectionTexts(out: Set<string>, sections: ChecklistSectionDef[] | nul
 // Every text a crew can see, normalized, no blanks.
 export async function collectCrewTexts(): Promise<string[]> {
   const sql = getSql();
-  const [tabs, templates, library, rounds, supplies, labels] = await Promise.all([
+  const [tabs, templates, supplies] = await Promise.all([
     sql`SELECT name, sections_json FROM checklist_tabs WHERE deleted_at IS NULL`,
     sql`SELECT sections_json FROM checklist_templates`,
-    sql`SELECT area, text FROM hub_checklist_library WHERE active`,
-    sql`SELECT name FROM hub_round_library WHERE active`,
     // Every column: the type (category) is there once migration 035 is in.
     sql`SELECT * FROM supply_items WHERE active`,
-    sql`SELECT DISTINCT instance_label FROM hub_crew_items WHERE enabled AND instance_label IS NOT NULL`,
   ]);
   const out = new Set<string>();
   for (const t of tabs) {
@@ -50,18 +47,12 @@ export async function collectCrewTexts(): Promise<string[]> {
     addSectionTexts(out, t.sections_json as ChecklistSectionDef[]);
   }
   for (const t of templates) addSectionTexts(out, t.sections_json as ChecklistSectionDef[]);
-  for (const l of library) {
-    out.add(translationKey(l.area as string));
-    out.add(translationKey(l.text as string));
-  }
-  for (const r of rounds) out.add(translationKey(r.name as string));
   for (const s of supplies) {
     out.add(translationKey(s.name as string));
     out.add(translationKey(s.unit as string));
     // The heading the crew sees over a group of items.
     out.add(translationKey((s.category as string | null | undefined) ?? ""));
   }
-  for (const l of labels) out.add(translationKey(l.instance_label as string));
   out.delete("");
   return [...out];
 }

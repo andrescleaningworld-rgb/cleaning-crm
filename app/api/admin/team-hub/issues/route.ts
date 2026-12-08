@@ -1,28 +1,22 @@
-// Admin-only (proxy.ts default admin gate). Phase 4: list + one-tap status
-// change for one site's problem reports, plus the manual-only "promote to
+// Admin-only (proxy.ts default admin gate). One account's CW Now problem
+// reports (the CW Now card) + one-tap status change, plus the manual-only "promote to
 // complaint" linkage (paste the complaint id back in after saving it
 // through the existing /complaints/new flow — never auto-created, never
 // touches the sub score). No Sheets reads/writes in this file.
 import { NextRequest, NextResponse } from "next/server";
-import { listTeamHubIssuesForSite, listCrewLinkIssuesForAccount, setTeamHubIssueStatus, setTeamHubIssueComplaintId } from "@/lib/teamHubDb";
+import { listCrewLinkIssuesForAccount, setTeamHubIssueStatus, setTeamHubIssueComplaintId } from "@/lib/teamHubDb";
 import { getAdminIdentity } from "@/lib/adminSession";
 import { logActivity } from "@/lib/activityLog";
 
 export async function GET(request: NextRequest) {
   try {
     const params = new URL(request.url).searchParams;
-    // Crew Link (docs/crew-link-spec.md): ?crewLinkAccountId= lists one
-    // account's Crew Link problems instead of a Team Hub site's.
+    // ?crewLinkAccountId= lists one account's CW Now problems.
     const crewLinkAccountId = params.get("crewLinkAccountId")?.trim();
-    if (crewLinkAccountId) {
-      const issues = await listCrewLinkIssuesForAccount(crewLinkAccountId);
-      return NextResponse.json({ success: true, issues });
+    if (!crewLinkAccountId) {
+      return NextResponse.json({ success: false, error: "A crewLinkAccountId is required." }, { status: 400 });
     }
-    const siteId = Number(params.get("siteId"));
-    if (!Number.isInteger(siteId)) {
-      return NextResponse.json({ success: false, error: "A valid siteId is required." }, { status: 400 });
-    }
-    const issues = await listTeamHubIssuesForSite(siteId);
+    const issues = await listCrewLinkIssuesForAccount(crewLinkAccountId);
     return NextResponse.json({ success: true, issues });
   } catch (error) {
     return NextResponse.json(

@@ -85,12 +85,11 @@ export async function getAccountSummary(accountId: string): Promise<AccountSumma
         FROM sub_supply_orders t WHERE ${belongs("t.account_id_raw", "t.account_name")}
         GROUP BY 1
       ) o`),
-    // Crew orders (Crew Link, and a Team Hub site of this account): they carry the real account ID.
+    // Crew orders (CW Now): they carry the real account ID.
     count(`
       SELECT count(*)::int AS total, count(*) FILTER (WHERE so.status IN ('new', 'ordered'))::int AS open
       FROM supply_orders so
       WHERE lower(btrim(COALESCE(so.crew_link_account_id, ''))) = lower($1)
-         OR so.site_id IN (SELECT hs.id FROM hub_sites hs WHERE lower(btrim(hs.account_id)) = lower($1))
          -- keeps the three parameters in use: $2 and $3 are not needed here
          OR ($2::text IS NULL AND $3::boolean IS NULL)`),
   ]);

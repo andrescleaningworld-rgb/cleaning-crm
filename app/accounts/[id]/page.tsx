@@ -329,8 +329,8 @@ export default function AccountDetailPage() {
   const contactsReady = useCallback(() => setContactsOn(true), []);
   const [subcontractors, setSubcontractors] = useState<Subcontractor[]>([]);
   const [loading, setLoading] = useState(true);
-  // Team Hub tab hidden 2026-09-24 (Crew Link replaces it) — the page
-  // always shows Details; ./team-hub-tab.tsx is kept, just not rendered.
+  // The old Team Hub tab was removed (Dec 2026, CW Now replaced it): the page
+  // always shows Details.
   const activeTab = "details" as const;
   // "Send Sub Packet": the preview with Send / Cancel (app/components/sub-packet-sheet.tsx).
   const [showSubPacket, setShowSubPacket] = useState(false);

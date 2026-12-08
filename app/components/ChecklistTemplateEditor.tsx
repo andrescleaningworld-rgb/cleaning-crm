@@ -33,7 +33,7 @@ import CwNowShift from "@/app/components/CwNowShift";
 import Link from "next/link";
 import { checklistStatusWords } from "@/lib/cwNowHelp";
 import { whenShort, type CrewPeopleData } from "@/lib/crewLinkPeople";
-import { OrdersAndProblems } from "@/app/accounts/[id]/team-hub-tab";
+import { OrdersAndProblems } from "@/app/components/crew-problems";
 import CwNowPhotoChecklist from "@/app/components/CwNowPhotoChecklist";
 import type { CrewScreen } from "@/lib/photoChecklist";
 
