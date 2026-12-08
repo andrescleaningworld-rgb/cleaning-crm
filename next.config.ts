@@ -83,6 +83,11 @@ const nextConfig: NextConfig = {
       { source: "/team-hub/:path*", destination: "/", permanent: false },
     ];
   },
+  // Ask Muse reads docs/muse-guide.md at run time (lib/askMuse.ts museGuide):
+  // ship that one file with its route.
+  outputFileTracingIncludes: {
+    "/api/ask-muse": ["./docs/muse-guide.md"],
+  },
   // The Photos page asks Next's image resizer for small thumbnails of files
   // kept in Blob storage.
   images: {

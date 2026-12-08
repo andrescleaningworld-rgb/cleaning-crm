@@ -5,7 +5,13 @@
 //
 // Permissions: the same as the app. Managers and the owner both see every
 // account (as on the Accounts pages). Owner only, as in the app: sales and
-// commission totals, and an account's monthly price and sub pay.
+// commission totals, and an account's monthly price and sub pay (also a
+// sub's monthly pay total in sub_info).
+//
+// Several lookups reuse the read helpers of the pages they mirror, so Muse
+// gives the same answer as the page: who's free (Sub Center → Coverage), CW
+// Now status (the CW Now page's own account list, read as is), new accounts
+// (Accounts center → New accounts), At risk (the account badge).
 //
 // Each answer is short text (at most 25 rows) that goes back to Muse.
 
@@ -13,14 +19,63 @@ import { getSql } from "@/lib/db";
 import { accountFacts } from "@/lib/museAccountSummary";
 import { lastVisitByAccount } from "@/lib/pg/visits";
 import { cwNowTasksReady, listStaffTasks } from "@/lib/pg/cw-now-tasks";
-import { listBoardManagers, listPapers } from "@/lib/pg/board";
+import { listBoardManagers, listPapers, subOrderGroups } from "@/lib/pg/board";
+import { COUNTED_VISIT } from "@/lib/pg/visit-counted";
+import { accountRiskFlags } from "@/lib/pg/account-risk";
+import { flowsReady, listOpenFlows } from "@/lib/pg/account-flow";
+import { getEveningEnds, loadAvailabilitySubs } from "@/lib/pg/availability";
+import { listSubInsurance } from "@/lib/pg/sub-insurance";
+import { checkAll, WEEK_ORDER } from "@/lib/availability";
+import { dayToDate, officeDay } from "@/lib/cleanings";
+import { parseClock, toClock } from "@/lib/schedule-time";
+import { clampMinutesOnSite } from "@/lib/time-on-site";
+import { CREW_USAGE, type CrewUsage } from "@/lib/crewLinkPeople";
+// Read only: the CW Now page's own account list (with its ⚪🟡🟢🔴 status), called as is.
+import { GET as crewLinkAccounts } from "@/app/api/crew-link/accounts/route";
 
 export type Role = "manager" | "owner";
 
-export const LOOKUPS = ["find_accounts", "account_snapshot", "open_complaints", "not_visited", "extra_jobs", "cw_now_open", "pin_board", "sales_totals"] as const;
+export const LOOKUPS = [
+  "find_accounts",
+  "account_snapshot",
+  "open_complaints",
+  "not_visited",
+  "extra_jobs",
+  "cw_now_open",
+  "pin_board",
+  "sales_totals",
+  "visits",
+  "supply_orders",
+  "sub_schedule",
+  "whos_free",
+  "sub_info",
+  "cw_now_status",
+  "new_accounts",
+  "checkins",
+  "portal_requests",
+  "at_risk",
+] as const;
 export type LookupName = (typeof LOOKUPS)[number];
 
-export type Lookup = { tool: LookupName; accountId?: string; name?: string; manager?: string; status?: string; city?: string; days?: number; from?: string; to?: string };
+export type Lookup = {
+  tool: LookupName;
+  accountId?: string;
+  name?: string;
+  manager?: string;
+  status?: string;
+  city?: string;
+  days?: number;
+  from?: string;
+  to?: string;
+  /** A sub's company or contact name (part of it is fine). */
+  sub?: string;
+  /** Weekdays, e.g. "Monday, Wednesday" (whos_free). */
+  weekdays?: string;
+  /** A start time, e.g. "19:00" or "7 pm" (whos_free). */
+  time?: string;
+  /** Minutes on site (whos_free). */
+  minutes?: number;
+};
 
 /** What Muse is told it can look up (owner-only ones only for the owner). */
 export function lookupList(role: Role): string {
@@ -33,6 +88,16 @@ export function lookupList(role: Role): string {
     "cw_now_open {accountId?}: open CW Now to-dos for subs.",
     "pin_board {manager?}: papers on the Pin Board (in one manager's square when given; \"me\" = the person asking).",
     role === "owner" ? "sales_totals {from, to (YYYY-MM-DD)}: sales and commission totals by who sold, owner only." : "",
+    "visits {accountId?, manager?, from?, to? (YYYY-MM-DD)}: manager visits, newest first. With {sub}: that sub's own visit log from the sub portal instead.",
+    "supply_orders {accountId?, manager?, status?: open|all}: supply orders (sub orders and CW Now crew orders); open ones unless status all.",
+    "sub_schedule {accountId? or sub?, status?: active|all}: sub schedules: which sub cleans where, days, times, how often.",
+    "whos_free {weekdays (e.g. \"Monday, Thursday\"), time (e.g. \"19:00\"), minutes?}: which subs are Free / Tight / Busy then (same as Sub Center → Coverage → Who's free?, without miles). Only knows accounts that have a sub schedule.",
+    "sub_info {sub}: a sub: contact, status, crews, insurance (COI) date, their active accounts.",
+    "cw_now_status {accountId?, manager?, status?: not-set-up|not-used|in-use|stopped}: CW Now status per account (⚪ not set up, 🟡 sent not used, 🟢 in use, 🔴 not used in 2+ service days).",
+    "new_accounts {manager?}: new accounts still in the 8 setup steps: the step they are on, with whom, stuck or not.",
+    "checkins {accountId?, status?: great|ok|attention|none, from?, to?}: customer check-in emails sent and the answers (default the last 60 days).",
+    "portal_requests {accountId?, status?: open|done|all}: requests customers sent from the customer portal (open ones unless asked).",
+    "at_risk {manager?, status?: red|yellow}: active accounts flagged At risk, with the reason.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -196,7 +261,331 @@ async function lookupText(lookup: Lookup, who: { role: Role; name: string; staff
     return `sales_totals ${from} to ${to} (not cancelled)\n${rows.map((r) => `- ${clip(r.sold_by, 60)}: ${r.n} sales, $${Number(r.amount).toFixed(2)} sold, $${Number(r.commission).toFixed(2)} commission`).join("\n") || "(none)"}`;
   }
 
+  if (lookup.tool === "visits") return visitsText(lookup, manager);
+  if (lookup.tool === "supply_orders") return supplyOrdersText(lookup, manager);
+  if (lookup.tool === "sub_schedule") return subScheduleText(lookup, manager);
+  if (lookup.tool === "whos_free") return whosFreeText(lookup);
+  if (lookup.tool === "sub_info") return subInfoText(lookup, who);
+  if (lookup.tool === "cw_now_status") return cwNowStatusText(lookup, manager);
+  if (lookup.tool === "new_accounts") return newAccountsText(manager, who);
+  if (lookup.tool === "checkins") return checkinsText(lookup, manager);
+  if (lookup.tool === "portal_requests") return portalRequestsText(lookup);
+  if (lookup.tool === "at_risk") return atRiskText(lookup, manager);
+
   return `${String(lookup.tool)}: not a lookup Muse can use.`;
+}
+
+/* ---------- the lookups added Dec 2026 (all SELECT only) ---------- */
+
+/** WHERE clauses with numbered parameters. */
+function conditions(first: string[] = []) {
+  const where = [...first];
+  const params: unknown[] = [];
+  return {
+    where,
+    params,
+    add(clause: (slot: string) => string, value: unknown) {
+      params.push(value);
+      where.push(clause(`$${params.length}`));
+    },
+  };
+}
+
+const count = (n: number) => (n > MAX_ROWS ? `${n}, first ${MAX_ROWS} shown` : String(n));
+const listed = (lines: string[]) => lines.slice(0, MAX_ROWS).join("\n") || "(none)";
+
+async function visitsText(lookup: Lookup, manager: string): Promise<string> {
+  const sql = getSql();
+  const sub = clip(lookup.sub, 80);
+  if (sub) {
+    // The sub's own visit log (sub portal "Log a visit").
+    const c = conditions([`(sv.sub_name ILIKE $1 OR sv.sub_email ILIKE $1 OR s.company_name ILIKE $1 OR s.contact_name ILIKE $1)`]);
+    c.params.push(like(sub));
+    if (clip(lookup.accountId)) c.add((s) => `(sv.account_ref = ${s} OR a.id = ${s})`, clip(lookup.accountId, 80));
+    if (isDay(lookup.from)) c.add((s) => `sv.visit_date >= ${s}::date`, lookup.from);
+    if (isDay(lookup.to)) c.add((s) => `sv.visit_date <= ${s}::date`, lookup.to);
+    const rows = (await sql.query(
+      `SELECT sv.visit_date::text AS day, sv.arrival_time, COALESCE(NULLIF(btrim(a.account_name), ''), sv.account_name) AS account_name,
+              COALESCE(NULLIF(btrim(s.company_name), ''), NULLIF(btrim(sv.sub_name), ''), sv.sub_email) AS sub, sv.notes
+       FROM subcontractor_visits sv
+       LEFT JOIN accounts a ON a.id = sv.account_ref
+       LEFT JOIN subcontractors s ON s.id = sv.subcontractor_id
+       WHERE ${c.where.join(" AND ")} ORDER BY sv.visit_date DESC NULLS LAST LIMIT ${MAX_ROWS + 1}`,
+      c.params
+    )) as { day: string | null; arrival_time: string; account_name: string; sub: string; notes: string }[];
+    return `visits (sub's own log, "${sub}"): ${count(rows.length)}\n${listed(rows.map((r) => `- ${r.day ?? "?"} ${clip(r.arrival_time, 20)} ${clip(r.account_name, 80)} · ${clip(r.sub, 60)}${r.notes ? ` · ${clip(r.notes, 120)}` : ""}`))}`;
+  }
+  const c = conditions([COUNTED_VISIT("v"), `(to_jsonb(a)->>'deleted_at') IS NULL`]);
+  if (clip(lookup.accountId)) c.add((s) => `(v.account_ref = ${s} OR lower(btrim(v.account_id_raw)) = lower(${s}))`, clip(lookup.accountId, 80));
+  if (manager) c.add((s) => `v.completed_by ILIKE ${s}`, like(manager));
+  if (isDay(lookup.from)) c.add((s) => `v.visit_date >= ${s}::date`, lookup.from);
+  if (isDay(lookup.to)) c.add((s) => `v.visit_date <= ${s}::date`, lookup.to);
+  const rows = (await sql.query(
+    `SELECT v.visit_date::text AS day, COALESCE(NULLIF(btrim(a.account_name), ''), v.account_name) AS account_name, v.visit_type, v.completed_by,
+            v.condition_raw, v.follow_up_needed, v.follow_up_date::text AS follow_up_date, v.notes
+     FROM visits v LEFT JOIN accounts a ON a.id = v.account_ref
+     WHERE ${c.where.join(" AND ")} ORDER BY v.visit_date DESC NULLS LAST, v.id DESC LIMIT ${MAX_ROWS + 1}`,
+    c.params
+  )) as { day: string | null; account_name: string; visit_type: string; completed_by: string; condition_raw: string; follow_up_needed: string; follow_up_date: string | null; notes: string }[];
+  return `visits (manager visits): ${count(rows.length)}\n${listed(
+    rows.map(
+      (r) =>
+        `- ${r.day ?? "?"} ${clip(r.account_name, 80)} · ${clip(r.visit_type, 30) || "visit"} · by ${clip(r.completed_by, 40) || "?"}${r.condition_raw ? ` · condition ${clip(r.condition_raw, 20)}` : ""}${
+          /^y/i.test(r.follow_up_needed) ? ` · follow-up${r.follow_up_date ? ` ${r.follow_up_date}` : ""}` : ""
+        }${r.notes ? ` · ${clip(r.notes, 120)}` : ""}`
+    )
+  )}`;
+}
+
+async function supplyOrdersText(lookup: Lookup, manager: string): Promise<string> {
+  const sql = getSql();
+  const all = clip(lookup.status, 10).toLowerCase() === "all";
+  const c = conditions(all ? [] : ["g.open"]);
+  if (clip(lookup.accountId)) c.add((s) => `g.account_id = ${s}`, clip(lookup.accountId, 80));
+  if (manager) c.add((s) => `g.manager ILIKE ${s}`, like(manager));
+  const groups = `
+    SELECT account_name, account_id, manager, items, subcontractor AS who, since, open, 'sub' AS source FROM (${await subOrderGroups()}) sub_groups
+    UNION ALL
+    SELECT COALESCE(btrim(a.account_name), ''), COALESCE(o.crew_link_account_id, ''), COALESCE(NULLIF(btrim(m.name), ''), btrim(a.manager_raw), ''),
+           (SELECT string_agg(sl.qty::text || ' ' || si.name, ', ' ORDER BY si.name) FROM supply_order_lines sl JOIN supply_items si ON si.id = sl.item_id WHERE sl.order_id = o.id)
+             || CASE WHEN COALESCE(btrim(o.other_items), '') <> '' THEN ' + ' || btrim(o.other_items) ELSE '' END,
+           COALESCE(o.reporter_name, ''), o.created_at, o.status IN ('new', 'ordered'), 'crew'
+    FROM supply_orders o
+    LEFT JOIN accounts a ON a.id = o.crew_link_account_id
+    LEFT JOIN managers m ON m.id = a.manager_id
+    WHERE o.crew_link_account_id IS NOT NULL AND (to_jsonb(a)->>'deleted_at') IS NULL`;
+  const rows = (await sql.query(
+    `SELECT g.* FROM (${groups}) g WHERE ${c.where.join(" AND ") || "true"} ORDER BY g.since DESC NULLS LAST LIMIT ${MAX_ROWS + 1}`,
+    c.params
+  )) as { account_name: string; manager: string; items: string | null; who: string; since: string | Date | null; open: boolean; source: string }[];
+  const day = (value: string | Date | null) => (value ? officeDay(value instanceof Date ? value : new Date(value)) : "?");
+  return `supply_orders (${all ? "open and closed" : "open"}): ${count(rows.length)}\n${listed(
+    rows.map((r) => `- ${day(r.since)} ${clip(r.account_name, 80) || "?"} · ${r.source === "crew" ? "CW Now crew" : "sub"} ${clip(r.who, 50)} · manager ${clip(r.manager, 40) || "none"}${all ? ` · ${r.open ? "open" : "closed"}` : ""} · ${clip(r.items, 160) || "(no items)"}`)
+  )}`;
+}
+
+async function subScheduleText(lookup: Lookup, manager: string): Promise<string> {
+  const accountId = clip(lookup.accountId, 80);
+  const sub = clip(lookup.sub, 80);
+  if (!accountId && !sub && !manager) return "sub_schedule: give an account (accountId) or a sub's name.";
+  const all = clip(lookup.status, 10).toLowerCase() === "all";
+  const c = conditions(["(to_jsonb(a)->>'deleted_at') IS NULL"]);
+  if (!all) c.where.push(`lower(btrim(ss.status)) = 'active'`);
+  if (accountId) c.add((s) => `(a.id = ${s} OR btrim(ss.account_id) = ${s})`, accountId);
+  if (sub) c.add((s) => `(s.company_name ILIKE ${s} OR s.contact_name ILIKE ${s} OR ss.sub_id_raw ILIKE ${s})`, like(sub));
+  if (manager) c.add((s) => `${MANAGER} ILIKE ${s}`, like(manager));
+  const rows = (await getSql().query(
+    `SELECT COALESCE(NULLIF(btrim(a.account_name), ''), ss.account_id) AS account_name, COALESCE(NULLIF(btrim(s.company_name), ''), NULLIF(btrim(s.contact_name), ''), ss.sub_id_raw) AS sub,
+            ss.day_of_week, ss.frequency, ss.monthly_occurrence, ss.time_window, ss.schedule_type, to_char(ss.start_time, 'HH24:MI') AS start_time,
+            to_char(ss.window_start, 'HH24:MI') AS window_start, to_char(ss.window_end, 'HH24:MI') AS window_end, ss.minutes_on_site,
+            ss.effective_start::text AS effective_start, ss.effective_end::text AS effective_end, ss.status
+     FROM sub_schedules ss
+     LEFT JOIN accounts a ON a.id = COALESCE(ss.account_ref, NULLIF(btrim(ss.account_id), ''))
+     LEFT JOIN managers m ON m.id = a.manager_id
+     LEFT JOIN subcontractors s ON s.id = ss.subcontractor_id
+     WHERE ${c.where.join(" AND ")} ORDER BY lower(a.account_name), ss.day_of_week LIMIT ${MAX_ROWS + 1}`,
+    c.params
+  )) as {
+    account_name: string;
+    sub: string;
+    day_of_week: string;
+    frequency: string;
+    monthly_occurrence: string;
+    time_window: string;
+    schedule_type: string;
+    start_time: string | null;
+    window_start: string | null;
+    window_end: string | null;
+    minutes_on_site: number | null;
+    effective_start: string | null;
+    effective_end: string | null;
+    status: string;
+  }[];
+  const when = (r: (typeof rows)[number]) =>
+    r.schedule_type === "appointment" && r.start_time ? `at ${r.start_time}` : r.window_start && r.window_end ? `${r.window_start}-${r.window_end}` : clip(r.time_window, 30) || "no time";
+  return `sub_schedule (${all ? "all" : "active"}): ${count(rows.length)}\n${listed(
+    rows.map(
+      (r) =>
+        `- ${clip(r.account_name, 80)} · ${clip(r.sub, 60) || "no sub"} · ${clip(r.day_of_week, 40) || "?"} ${when(r)}${r.minutes_on_site ? ` (${r.minutes_on_site} min)` : ""} · ${clip(r.frequency, 30) || "?"}${
+          r.monthly_occurrence ? ` ${clip(r.monthly_occurrence, 30)}` : ""
+        } · from ${r.effective_start ?? "?"}${r.effective_end ? ` to ${r.effective_end}` : ""}${all ? ` · ${clip(r.status, 20)}` : ""}`
+    )
+  )}`;
+}
+
+/** "7 pm", "7:30pm", "19" → minutes after midnight (parseClock takes only "19:00"). */
+function spokenClock(text: string): number | null {
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m?\.?)?$/i.exec(text.trim());
+  if (!match) return null;
+  let hours = Number(match[1]);
+  const minutes = Number(match[2] ?? 0);
+  const half = match[3]?.toLowerCase();
+  if (half) {
+    if (hours < 1 || hours > 12) return null;
+    if (half === "p" && hours < 12) hours += 12;
+    if (half === "a" && hours === 12) hours = 0;
+  }
+  return hours > 23 || minutes > 59 ? null : hours * 60 + minutes;
+}
+
+async function whosFreeText(lookup: Lookup): Promise<string> {
+  const asked = clip(lookup.weekdays, 120).toLowerCase();
+  const days = WEEK_ORDER.filter((day) => asked.includes(day.toLowerCase()) || asked.split(/[^a-z]+/).includes(day.toLowerCase().slice(0, 3)));
+  const start = parseClock(clip(lookup.time, 20)) ?? spokenClock(clip(lookup.time, 20));
+  if (days.length === 0) return "whos_free: which weekdays? (e.g. Monday, Thursday)";
+  if (start === null) return "whos_free: what start time? (e.g. 19:00)";
+  const minutes = clampMinutesOnSite(Number(lookup.minutes) > 0 ? Number(lookup.minutes) : 60);
+  const [subs, eveningEnds] = await Promise.all([loadAvailabilitySubs(), getEveningEnds()]);
+  const results = checkAll(subs, { days, start, minutes, point: null }, dayToDate(officeDay()), eveningEnds);
+  const order = { free: 0, tight: 1, busy: 2 } as const;
+  const sorted = results.sort((a, b) => (a.scheduled === 0 ? 1 : 0) - (b.scheduled === 0 ? 1 : 0) || order[a.status] - order[b.status] || a.name.localeCompare(b.name));
+  const label = { free: "Free", tight: "Tight", busy: "Busy" } as const;
+  return `whos_free ${days.join(", ")} at ${toClock(start)} for ${minutes} min (next weeks checked; no miles): ${count(sorted.length)} subs
+${listed(
+  sorted.map(
+    (r) =>
+      `- ${clip(r.name, 60)}${r.contactName && r.contactName !== r.name ? ` (${clip(r.contactName, 40)})` : ""} · ${r.scheduled === 0 ? "no schedule info" : label[r.status]} · crews ${r.crews}${
+        r.days.length > 1 ? ` · ${r.days.map((d) => `${d.weekday.slice(0, 3)} ${label[d.status]}`).join(", ")}` : ""
+      }${r.unscheduled ? ` · ${r.unscheduled} accounts with no schedule (not counted)` : ""}`
+  )
+)}`;
+}
+
+async function subInfoText(lookup: Lookup, who: { role: Role }): Promise<string> {
+  const sub = clip(lookup.sub ?? lookup.name, 80);
+  if (!sub) return "sub_info: which sub? Give a company or contact name.";
+  const sql = getSql();
+  const rows = (await sql.query(
+    `SELECT s.id, s.company_name, s.contact_name, s.phone, s.email, s.status, s.areas_serviced, s.crews, s.language,
+            (SELECT count(*)::int FROM accounts a WHERE a.subcontractor_id = s.id AND a.status_key = 'active' AND ${LIVE}) AS active_accounts,
+            (SELECT string_agg(btrim(a.account_name), ', ' ORDER BY a.account_name) FROM (SELECT a.account_name FROM accounts a WHERE a.subcontractor_id = s.id AND a.status_key = 'active' AND ${LIVE} ORDER BY a.account_name LIMIT 15) a) AS account_names,
+            (SELECT COALESCE(sum(a.monthly_sub_pay), 0)::text FROM accounts a WHERE a.subcontractor_id = s.id AND a.status_key = 'active' AND ${LIVE}) AS sub_pay
+     FROM subcontractors s
+     WHERE s.company_name ILIKE $1 OR s.contact_name ILIKE $1
+     ORDER BY (lower(btrim(s.status)) = 'active') DESC, lower(s.company_name) LIMIT 5`,
+    [like(sub)]
+  )) as { id: string; company_name: string; contact_name: string; phone: string; email: string; status: string; areas_serviced: string; crews: number | null; language: string | null; active_accounts: number; account_names: string | null; sub_pay: string }[];
+  if (rows.length === 0) return `sub_info: no sub named like "${sub}".`;
+  const insurance = await listSubInsurance().catch(() => []);
+  return `sub_info: ${rows.length} found\n${rows
+    .map((s) => {
+      const coi = insurance.find((i) => i.subId === s.id || i.keys.includes(s.id.toLowerCase()));
+      return [
+        `- ${clip(s.company_name, 80) || clip(s.contact_name, 80)} (contact ${clip(s.contact_name, 60) || "?"}) · status ${clip(s.status, 20) || "none"} · crews ${s.crews ?? "?"} · language ${s.language ?? "en"}`,
+        `  Phone ${clip(s.phone, 30) || "none"} · email ${clip(s.email, 80) || "none"} · areas ${clip(s.areas_serviced, 100) || "?"}`,
+        `  Insurance (COI): ${coi ? (coi.expiresOn ? `expires ${coi.expiresOn}${coi.daysLeft !== null && coi.daysLeft < 0 ? " (EXPIRED)" : coi.daysLeft !== null && coi.daysLeft <= 30 ? ` (${coi.daysLeft} days left)` : ""}` : "no date on file") : "not found"}`,
+        `  Active accounts: ${s.active_accounts}${s.account_names ? ` (${clip(s.account_names, 600)}${s.active_accounts > 15 ? ", …" : ""})` : ""}`,
+        who.role === "owner" ? `  Monthly sub pay on active accounts: $${Number(s.sub_pay).toFixed(2)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n")}`;
+}
+
+const USAGE_ASKED: Record<string, CrewUsage> = { "not-set-up": "notSetUp", "not-used": "notUsedYet", "in-use": "inUse", stopped: "stopped" };
+
+async function cwNowStatusText(lookup: Lookup, manager: string): Promise<string> {
+  const response = await crewLinkAccounts();
+  const data = (await response.json()) as { success?: boolean; accounts?: { accountId: string; accountName: string; status: string; manager: string; usage: CrewUsage; missedDays: number; lastSubmittedAt: string | null; crewCount: number }[] };
+  if (!data.success || !data.accounts) return "cw_now_status: could not be read just now.";
+  const id = clip(lookup.accountId, 80);
+  const usage = USAGE_ASKED[clip(lookup.status, 20).toLowerCase()];
+  const active = data.accounts.filter((a) => (id ? a.accountId === id : /^active$/i.test(a.status.trim())));
+  const shown = active.filter((a) => (!manager || a.manager.toLowerCase().includes(manager.toLowerCase())) && (!usage || a.usage === usage));
+  const totals = (Object.keys(CREW_USAGE) as CrewUsage[]).map((key) => `${CREW_USAGE[key].dot} ${CREW_USAGE[key].label} ${shown.filter((a) => a.usage === key).length}`).join(" · ");
+  return `cw_now_status (${id ? "one account" : "active accounts"}${manager ? `, manager ${manager}` : ""}): ${shown.length} · ${totals}\n${listed(
+    shown
+      .sort((a, b) => b.missedDays - a.missedDays || a.accountName.localeCompare(b.accountName))
+      .map(
+        (a) =>
+          `- ${clip(a.accountName, 80)} (id ${a.accountId}) · ${CREW_USAGE[a.usage].dot} ${CREW_USAGE[a.usage].label}${a.usage === "stopped" ? ` (${a.missedDays} service days missed)` : ""} · last checklist ${a.lastSubmittedAt ? officeDay(a.lastSubmittedAt) : "never"} · crew people ${a.crewCount} · manager ${clip(a.manager, 40) || "none"}`
+      )
+  )}`;
+}
+
+async function newAccountsText(manager: string, who: { name: string }): Promise<string> {
+  if (!(await flowsReady())) return "new_accounts: the new-account steps are not set up here.";
+  const flows = (await listOpenFlows(who.name)).filter((f) => !manager || f.manager.toLowerCase().includes(manager.toLowerCase()));
+  return `new_accounts (still in the 8 steps, oldest first): ${count(flows.length)}\n${listed(
+    flows.map(
+      (f) =>
+        `- ${clip(f.accountName, 80)} (id ${f.accountId}) · step ${f.view.index + 1} of 8: ${clip(f.view.now, 80)}${f.view.red ? " · STUCK (no progress 2+ business days)" : ""}${f.view.dueDate ? ` · due ${f.view.dueDate}` : ""} · manager ${clip(f.manager, 40) || "none"}${
+          f.view.stuckNote ? ` · note: ${clip(f.view.stuckNote, 100)}` : ""
+        }`
+    )
+  )}`;
+}
+
+const ANSWER_LABEL: Record<string, string> = { great: "Great", up: "Great", ok: "OK", attention: "Needs attention", down: "Needs attention", "": "no answer" };
+
+async function checkinsText(lookup: Lookup, manager: string): Promise<string> {
+  const from = isDay(lookup.from) ? lookup.from! : new Date(Date.parse(`${todayNy()}T12:00:00Z`) - 60 * 86_400_000).toISOString().slice(0, 10);
+  const to = isDay(lookup.to) ? lookup.to! : todayNy();
+  const c = conditions([`ci.status = 'sent'`, `(ci.sent_at AT TIME ZONE 'America/New_York')::date BETWEEN $1::date AND $2::date`]);
+  c.params.push(from, to);
+  if (clip(lookup.accountId)) c.add((s) => `ci.account_id = ${s}`, clip(lookup.accountId, 80));
+  if (manager) c.add((s) => `(ci.manager_name ILIKE ${s} OR ${MANAGER} ILIKE ${s})`, like(manager));
+  const status = clip(lookup.status, 20).toLowerCase();
+  if (status === "great") c.where.push(`ci.answer IN ('great', 'up')`);
+  if (status === "ok") c.where.push(`ci.answer = 'ok'`);
+  if (status === "attention") c.where.push(`ci.answer IN ('attention', 'down')`);
+  if (status === "none") c.where.push(`ci.answer = ''`);
+  const rows = (await getSql().query(
+    `SELECT (ci.sent_at AT TIME ZONE 'America/New_York')::date::text AS sent_day, (ci.answered_at AT TIME ZONE 'America/New_York')::date::text AS answered_day,
+            COALESCE(btrim(a.account_name), ci.account_id) AS account_name, ci.answer, ci.comment, ci.opened_at IS NOT NULL AS viewed,
+            COALESCE(NULLIF(btrim(ci.manager_name), ''), ${MANAGER}) AS manager
+     FROM customer_checkins ci
+     LEFT JOIN accounts a ON a.id = ci.account_id
+     LEFT JOIN managers m ON m.id = a.manager_id
+     WHERE ${c.where.join(" AND ")} ORDER BY ci.sent_at DESC LIMIT 200`,
+    c.params
+  )) as { sent_day: string; answered_day: string | null; account_name: string; answer: string; comment: string; viewed: boolean; manager: string }[];
+  const tally = ["Great", "OK", "Needs attention", "no answer"].map((label) => `${label} ${rows.filter((r) => (ANSWER_LABEL[r.answer] ?? r.answer) === label).length}`).join(" · ");
+  return `checkins sent ${from} to ${to}: ${rows.length}${rows.length === 200 ? "+" : ""} · ${tally}\n${listed(
+    rows.map(
+      (r) =>
+        `- sent ${r.sent_day} ${clip(r.account_name, 80)} · ${ANSWER_LABEL[r.answer] ?? r.answer}${r.answered_day ? ` (${r.answered_day})` : r.viewed ? " (viewed)" : ""} · manager ${clip(r.manager, 40) || "none"}${r.comment ? ` · "${clip(r.comment, 140)}"` : ""}`
+    )
+  )}`;
+}
+
+const PORTAL_KIND: Record<string, string> = {
+  "portal-complaints": "Problem",
+  "portal-service-requests": "Service request",
+  "portal-date-changes": "Date change",
+  "portal-billing-requests": "Billing",
+};
+
+async function portalRequestsText(lookup: Lookup): Promise<string> {
+  const status = clip(lookup.status, 10).toLowerCase();
+  const done = `lower(btrim(r.status)) IN ('resolved', 'closed', 'done', 'completed')`;
+  const c = conditions(status === "all" ? [] : [status === "done" ? done : `NOT ${done}`]);
+  if (clip(lookup.accountId)) c.add((s) => `(r.account_ref = ${s} OR btrim(r.account_id_raw) = ${s})`, clip(lookup.accountId, 80));
+  const rows = (await getSql().query(
+    `SELECT r.tab, COALESCE(NULLIF(btrim(a.account_name), ''), r.account_name) AS account_name, COALESCE(r.submitted_date::text, r.submitted_date_raw) AS day,
+            r.field_1, r.field_2, r.field_3, r.status
+     FROM portal_requests r LEFT JOIN accounts a ON a.id = r.account_ref
+     WHERE ${c.where.join(" AND ") || "true"} ORDER BY r.created_at DESC, r.id DESC LIMIT ${MAX_ROWS + 1}`,
+    c.params
+  )) as { tab: string; account_name: string; day: string; field_1: string; field_2: string; field_3: string; status: string }[];
+  const summary = (r: (typeof rows)[number]) =>
+    r.tab === "portal-date-changes" ? `${clip(r.field_1, 30)} → ${clip(r.field_2, 30)}${r.field_3 ? ` (${clip(r.field_3, 80)})` : ""}` : [clip(r.field_1, 60), clip(r.field_2, 140)].filter(Boolean).join(": ");
+  return `portal_requests (${status === "all" ? "all" : status === "done" ? "done" : "open"}): ${count(rows.length)}\n${listed(
+    rows.map((r) => `- ${clip(r.day, 20) || "?"} ${clip(r.account_name, 80)} · ${PORTAL_KIND[r.tab] ?? r.tab} · ${clip(r.status, 20) || "New"} · ${summary(r)}`)
+  )}`;
+}
+
+async function atRiskText(lookup: Lookup, manager: string): Promise<string> {
+  const level = clip(lookup.status, 10).toLowerCase();
+  const flags = [...(await accountRiskFlags()).values()]
+    .filter((f) => f.level !== "green" && (level !== "red" || f.level === "red") && (level !== "yellow" || f.level === "yellow"))
+    .filter((f) => !manager || f.manager.toLowerCase().includes(manager.toLowerCase()))
+    .sort((a, b) => (a.level === b.level ? a.accountName.localeCompare(b.accountName) : a.level === "red" ? -1 : 1));
+  const red = flags.filter((f) => f.level === "red").length;
+  return `at_risk (active accounts${manager ? `, manager ${manager}` : ""}): ${flags.length} · red ${red} · yellow ${flags.length - red}\n${listed(
+    flags.map((f) => `- ${clip(f.accountName, 80) || "(no name)"} (id ${f.accountId}) · ${f.level.toUpperCase()} · ${clip(f.reason, 160)} · manager ${clip(f.manager, 40) || "none"}`)
+  )}`;
 }
 
 /** An account's id + name + manager square, for actions (null when it does not exist). */

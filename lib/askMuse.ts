@@ -1,14 +1,22 @@
 // "Ask Muse" (floating Muse panel): the rules that keep it honest. Server only.
 //
-// How-to answers come ONLY from the staff Help page (lib/helpContent.ts):
-// each question gets the list of every Help title plus the full text of the
-// ~20 sections that fit the page and the question best. Muse must name the
-// Help section ids it used; ids that don't exist are dropped, and a how-to
-// answer with no real Help section behind it is replaced with "That's not in
-// Help, so I don't know." (keepHonest). docs/ is NOT used: it holds old plans.
+// How-to answers come from two places, and nowhere else:
+//   1. The staff Help page (lib/helpContent.ts), FIRST for step-by-step
+//      answers: each question gets every Help title plus the full text of the
+//      ~20 sections that fit the page and the question best.
+//   2. The CRM guide for Muse (docs/muse-guide.md): what each page is for,
+//      who uses it, how the parts connect, the office's words. Each question
+//      gets every guide title plus the full text of the few sections that fit
+//      best. Guide ids look like "guide:pin-board".
+// Muse must name the ids it used; ids that don't exist are dropped, and a
+// how-to answer with no real Help or guide section behind it is replaced with
+// "That's not in Help, so I don't know." (keepHonest). The rest of docs/
+// (old plans and specs) is NOT used.
 //
 // Links and "open a page" may only go to a real staff page (pageAllowed).
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { STAFF_HELP, type HelpLanguage, type HelpSection } from "@/lib/helpContent";
 
 /** Help sections given in full per question (the rest only as titles). */
@@ -170,14 +178,113 @@ export const DONT_KNOW = {
 };
 
 /**
- * The checks on what Muse said: only real Help ids; a how-to answer with no
- * real Help section becomes "I don't know".
+ * The checks on what Muse said: only real Help ids and real guide ids; a
+ * how-to answer with neither behind it becomes "I don't know".
  */
-export function keepHonest(input: { kind: string; reply: string; helpIds: string[]; language: HelpLanguage }): { reply: string; helpIds: string[] } {
+export function keepHonest(input: { kind: string; reply: string; helpIds: string[]; guideIds?: string[]; language: HelpLanguage }): { reply: string; helpIds: string[]; guideIds: string[] } {
   const known = new Set(STAFF_HELP[input.language].sections.map((section) => section.id));
-  const helpIds = [...new Set(input.helpIds.filter((id) => known.has(id)))].slice(0, 4);
-  if (input.kind === "howto" && helpIds.length === 0) return { reply: DONT_KNOW[input.language], helpIds: [] };
-  return { reply: input.reply.trim().slice(0, 3000) || DONT_KNOW[input.language], helpIds };
+  // Muse sometimes puts a guide id in helpIds (or the other way round): sort them by what they are.
+  const named = [...input.helpIds, ...(input.guideIds ?? [])].map((id) => String(id).trim());
+  const helpIds = [...new Set(named.filter((id) => known.has(id)))].slice(0, 4);
+  const guideKnown = new Set(museGuide().map((section) => section.id));
+  const guideIds = [...new Set(named.filter((id) => guideKnown.has(id)))].slice(0, 4);
+  if (input.kind === "howto" && helpIds.length === 0 && guideIds.length === 0) return { reply: DONT_KNOW[input.language], helpIds: [], guideIds: [] };
+  return { reply: input.reply.trim().slice(0, 3000) || DONT_KNOW[input.language], helpIds, guideIds };
+}
+
+/* ---------- the CRM guide for Muse (docs/muse-guide.md) ---------- */
+
+export type GuideSection = { id: string; title: string; parent: string; text: string };
+
+/** Guide sections given in full per question (the rest only as titles). */
+const GUIDE_SECTIONS = 6;
+/** A long section is cut here, so one section can't crowd out the rest. */
+const GUIDE_SECTION_CHARS = 5000;
+
+let guideCache: GuideSection[] | null = null;
+
+const slug = (title: string) =>
+  title
+    .replace(/\(.*?\)/g, "")
+    .replace(/^[\d.]+\s+/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** Splits the guide at its headings. A heading with no text of its own (only sub-headings) is not a section. */
+export function parseGuide(markdown: string): GuideSection[] {
+  const sections: GuideSection[] = [];
+  const parents: string[] = [];
+  let current: { title: string; parent: string; lines: string[] } | null = null;
+  const used = new Set<string>();
+  const close = () => {
+    if (!current) return;
+    const body = current.lines.join("\n").replace(/^\s*---\s*$/gm, "").trim();
+    if (body) {
+      let id = `guide:${slug(current.title) || "section"}`;
+      for (let n = 2; used.has(id); n += 1) id = `guide:${slug(current.title)}-${n}`;
+      used.add(id);
+      sections.push({ id, title: current.title.replace(/`/g, ""), parent: current.parent, text: body.slice(0, GUIDE_SECTION_CHARS) });
+    }
+    current = null;
+  };
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = /^(#{2,4})\s+(.+)$/.exec(line);
+    if (heading) {
+      close();
+      const level = heading[1].length;
+      parents.length = level - 2;
+      current = { title: heading[2].trim(), parent: parents.filter(Boolean).join(" › "), lines: [] };
+      parents[level - 2] = heading[2].replace(/`/g, "").trim();
+      continue;
+    }
+    if (current) current.lines.push(line);
+  }
+  close();
+  return sections;
+}
+
+/** The guide, read once per server. Missing file: no guide (Muse still has Help). */
+export function museGuide(): GuideSection[] {
+  if (guideCache) return guideCache;
+  try {
+    guideCache = parseGuide(readFileSync(path.join(process.cwd(), "docs", "muse-guide.md"), "utf8"));
+  } catch (error) {
+    console.error("[ask-muse] docs/muse-guide.md could not be read:", error instanceof Error ? error.message : error);
+    guideCache = [];
+  }
+  return guideCache;
+}
+
+/** The guide sections for this question: the page's own first, then the best word matches. */
+export function pickGuide(question: string, pathname: string): { full: GuideSection[]; all: GuideSection[] } {
+  const all = museGuide();
+  const asked = new Set(words(question).filter((word) => !STOP.has(word)));
+  const pages = pageNamesOf(pathname).map((name) => name.toLowerCase());
+  const score = (section: GuideSection) => {
+    let points = 0;
+    for (const word of words(section.title)) if (asked.has(word)) points += 3;
+    for (const word of words(section.text)) if (asked.has(word)) points += 1;
+    // The page the person is on: its section is always worth a look.
+    if (pages.some((page) => section.title.toLowerCase().startsWith(page))) points += 4;
+    return points;
+  };
+  const full = all
+    .map((section, index) => ({ section, index, points: score(section) }))
+    .filter((s) => s.points > 0)
+    .sort((a, b) => b.points - a.points || a.index - b.index)
+    .slice(0, GUIDE_SECTIONS)
+    .map((s) => s.section);
+  return { full, all };
+}
+
+export function guideText(section: GuideSection): string {
+  return `[${section.id}] ${section.title}${section.parent ? ` (in ${section.parent})` : ""}\n${section.text}`;
+}
+
+/** A guide section's title by id. */
+export function guideTitle(id: string): string {
+  return museGuide().find((section) => section.id === id)?.title ?? id;
 }
 
 /** A Help section's title by id (for the "From Help" buttons). */
