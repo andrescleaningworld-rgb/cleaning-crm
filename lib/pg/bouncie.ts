@@ -695,6 +695,8 @@ async function visitForStop(stop: StopRow): Promise<{ visitId: string; made: boo
      WHERE account_ref = $1::text AND visit_date = $2::date
        -- Never a visit someone marked "Not a visit" (migration 104).
        AND COALESCE(to_jsonb(visits)->>'review_status', '') <> 'dismissed'
+       -- Never a deleted visit (migration 116).
+       AND (to_jsonb(visits)->>'deleted_at') IS NULL
        AND (completed_by_staff_id = $3::text OR ($4::text <> '' AND ${nameKey("completed_by")} = ${nameKey("$4::text")}))
      ORDER BY (source = 'bouncie') DESC, sheet_row
      LIMIT 1`,

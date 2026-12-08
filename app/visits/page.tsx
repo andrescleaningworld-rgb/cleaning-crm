@@ -59,7 +59,10 @@ type Visit = {
 type VisitSort = "entered" | "date" | "account";
 
 /** Filter and sort -> Source. "" = all visits. */
-type SourceFilter = "" | "vehicle" | "review";
+type SourceFilter = "" | "vehicle" | "review" | "deleted";
+
+/** Visits -> Source -> Deleted visits (owner): a visit removed with Delete visit (migration 116). */
+type DeletedVisit = { id: string; accountId: string; accountName: string; date: string; completedBy: string; deletedAt: string; deletedBy: string; reason: string };
 
 /** Arrival time as the office reads it (Eastern). */
 function formatTime(value: string): string {
@@ -197,6 +200,7 @@ export default function VisitsPage() {
   // Source: every visit, visits linked to a Bouncie stop, or the vehicle stops waiting for review.
   const [filterSource, setFilterSource] = useState<SourceFilter>("");
   const reviewOn = filterSource === "review";
+  const deletedOn = filterSource === "deleted";
   // Layout only: filters open in a sheet, and the list shows 50 at a time.
   const [showFilters, setShowFilters] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -228,6 +232,21 @@ export default function VisitsPage() {
       }
     }
     loadVisits();
+  }, []);
+
+  // Deleted visits (owner only; anyone else gets 403 and never sees the choice): to open and restore.
+  const [deletedVisits, setDeletedVisits] = useState<DeletedVisit[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/visits?deleted=1", { cache: "no-store" })
+      .then((response) => (response.ok ? (response.json() as Promise<{ success?: boolean; deleted?: DeletedVisit[] }>) : null))
+      .then((data) => {
+        if (!cancelled && data?.success) setDeletedVisits(data.deleted ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Vehicle stops to review: Bouncie auto visits waiting for a person (lib/pg/visit-review.ts).
@@ -372,7 +391,7 @@ export default function VisitsPage() {
   // list's "Last visited" filter (app/components/last-visited.tsx). Account,
   // Subcontractor and Completed by (= the account's manager) still narrow it.
   // The review list takes the place of "Not visited" when both are picked.
-  const notVisitedOn = filterStatus === "Not visited" && !reviewOn;
+  const notVisitedOn = filterStatus === "Not visited" && !reviewOn && !deletedOn;
   const { lastVisits: everLast, failed: everFailed } = useLastVisits({ enabled: notVisitedOn });
   const rangeOn = notVisitedOn && Boolean(dateFrom || dateTo);
   const { lastVisits: rangeLast, failed: rangeFailed } = useLastVisits({ from: dateFrom, to: dateTo, enabled: rangeOn });
@@ -779,13 +798,40 @@ export default function VisitsPage() {
             </>
           ) : null}
 
-          {notVisitedOn || reviewOn ? null : (
+          {deletedOn ? (
+            !deletedVisits || deletedVisits.length === 0 ? (
+              <EmptyState icon="search" title="No deleted visits" text="Visits removed with Delete visit show here, so the owner can open and restore them." />
+            ) : (
+              <CardList
+                label="Deleted visits"
+                items={deletedVisits.filter((visit) => !search.trim() || visit.accountName.toLowerCase().includes(search.trim().toLowerCase()))}
+                getKey={(visit) => visit.id}
+                renderCard={(visit) => (
+                  <Card title={clean(visit.accountName) || "No account name"} right={<StatusPill kind="off">Deleted</StatusPill>}>
+                    <p className="ui-card-text">
+                      {formatDate(visit.date) || "No date"} · {clean(visit.completedBy) || "No manager"}
+                    </p>
+                    <p className="ui-muted">
+                      Deleted by {clean(visit.deletedBy) || "someone"} on {formatDate(visit.deletedAt.slice(0, 10))} · {clean(visit.reason) || "No reason"}
+                    </p>
+                    <div className="ui-actions-row" style={{ marginTop: 8 }}>
+                      <BigButton kind="second" href={`/visits/${encodeURIComponent(visit.id)}`}>
+                        Open to restore
+                      </BigButton>
+                    </div>
+                  </Card>
+                )}
+              />
+            )
+          ) : null}
+
+          {notVisitedOn || reviewOn || deletedOn ? null : (
           <p className="ui-muted" role="status">
             Showing {filteredVisits.length} of {visits.length} visits
           </p>
           )}
 
-          {notVisitedOn || reviewOn ? null : filteredVisits.length === 0 ? (
+          {notVisitedOn || reviewOn || deletedOn ? null : filteredVisits.length === 0 ? (
             <EmptyState icon="search" title="No visits here" text="Tap All visits to see every visit, or Add visit to log one." />
           ) : (
             <>
@@ -913,6 +959,7 @@ export default function VisitsPage() {
           <option value="">All visits</option>
           <option value="vehicle">From vehicle 🚗</option>
           <option value="review">Vehicle stops to review{stops.length ? ` (${stops.length})` : ""}</option>
+          {deletedVisits ? <option value="deleted">Deleted visits ({deletedVisits.length})</option> : null}
         </SelectField>
         <Field label="From date" optional type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
         <Field label="To date" optional type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
@@ -922,7 +969,9 @@ export default function VisitsPage() {
           <option value="account">Account A–Z</option>
         </SelectField>
         <p className="ui-muted" role="status">
-          {reviewOn
+          {deletedOn
+            ? `${deletedVisits?.length ?? 0} deleted visit${deletedVisits?.length === 1 ? "" : "s"}`
+            : reviewOn
             ? `${filteredStops.length} vehicle stop${filteredStops.length === 1 ? "" : "s"} to review`
             : notVisitedOn
             ? notVisited

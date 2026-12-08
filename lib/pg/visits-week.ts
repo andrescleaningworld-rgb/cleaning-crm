@@ -30,7 +30,7 @@ export async function visitsThisWeek(today: string): Promise<VisitsWeek> {
             count(*) FILTER (WHERE v.visit_date BETWEEN b.monday - 7 AND b.today - 7)::int AS last_week
      FROM visits v CROSS JOIN b
      LEFT JOIN staff st ON st.id = to_jsonb(v)->>'completed_by_staff_id'
-     WHERE v.visit_date BETWEEN b.monday - 7 AND b.today AND COALESCE(to_jsonb(v)->>'review_status', '') <> 'dismissed'
+     WHERE v.visit_date BETWEEN b.monday - 7 AND b.today AND COALESCE(to_jsonb(v)->>'review_status', '') <> 'dismissed' AND (to_jsonb(v)->>'deleted_at') IS NULL
      GROUP BY 1`,
     [today]
   )) as { who: string; this_week: number; last_week: number }[];

@@ -80,7 +80,7 @@ export async function followUpVisits(accountId: string): Promise<FollowUpVisit[]
      FROM visits v
      WHERE (v.account_ref = $1 OR lower(btrim(v.account_id_raw)) = lower($1))
        AND v.visit_date >= COALESCE($2::date, '1900-01-01'::date)
-       AND (${COUNTED_VISIT("v")} OR COALESCE(to_jsonb(v)->>'review_status', '') = 'pending')
+       AND (${COUNTED_VISIT("v")} OR COALESCE(to_jsonb(v)->>'review_status', '') = 'pending') AND (to_jsonb(v)->>'deleted_at') IS NULL
      ORDER BY v.visit_date DESC, v.id DESC LIMIT 5`,
     [accountId, flow.startDate || null]
   )) as { visit_id: string; visit_date: string | Date | null; visit_type: string; completed_by: string; review: string }[];

@@ -102,7 +102,7 @@ export async function vehicleStopsToReview(): Promise<{ ready: boolean; minStopM
      LEFT JOIN staff sf ON sf.id = st.staff_id
      LEFT JOIN bouncie_vehicles bv ON bv.imei = st.imei
      ${officeOn ? "LEFT JOIN bouncie_trips t ON t.transaction_id = st.arrive_trip LEFT JOIN accounts ac ON ac.id = v.account_ref" : ""}
-     WHERE v.review_status = 'pending' AND (v.account_ref IS NULL OR v.account_ref NOT IN ${HIDDEN_ACCOUNT_IDS})
+     WHERE v.review_status = 'pending' AND (to_jsonb(v)->>'deleted_at') IS NULL AND (v.account_ref IS NULL OR v.account_ref NOT IN ${HIDDEN_ACCOUNT_IDS})
        ${ignoreOn ? "AND NOT EXISTS (SELECT 1 FROM bouncie_ignored_accounts ia WHERE ia.account_id = v.account_ref)" : ""}
      GROUP BY v.visit_id, v.account_ref, v.account_name, v.visit_date, v.completed_by, v.notes
      -- At least one stop lasted the minimum (still parked: that long since it arrived).

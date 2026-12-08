@@ -85,7 +85,7 @@ export async function listCleanings(from: string, to: string): Promise<CalendarD
     `,
     // An auto visit waiting for review is not proof (lib/pg/visit-counted.ts; literal here, this is a tagged template).
     sql`SELECT COALESCE(account_ref, '') AS account_id, visit_date::text AS day FROM visits
-        WHERE visit_date BETWEEN ${from}::date AND ${last}::date AND COALESCE(to_jsonb(visits)->>'review_status', '') NOT IN ('pending', 'dismissed')`,
+        WHERE visit_date BETWEEN ${from}::date AND ${last}::date AND COALESCE(to_jsonb(visits)->>'review_status', '') NOT IN ('pending', 'dismissed') AND (to_jsonb(visits)->>'deleted_at') IS NULL`,
     sql`
       SELECT h.item_id, h.account_id, h.account_name, h.title, h.data->>'date' AS day, h.manager
       FROM handoff_items h

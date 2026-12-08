@@ -5,6 +5,7 @@ import { getAdminIdentity } from "@/lib/adminSession";
 import { lastVisitByAccount, visitFilterLists } from "@/lib/pg/visits";
 import { visitTimesById } from "@/lib/pg/bouncie";
 import { confirmVehicleVisit } from "@/lib/pg/visit-review";
+import { listDeletedVisits, sameDayMessage, sameDayVisit } from "@/lib/pg/visit-delete";
 
 const SCRIPT_URL = process.env.GOOGLE_SCRIPT_URL;
 
@@ -39,6 +40,8 @@ type VisitRequestBody = {
   notes?: string;
   /** "Fill in details" on a vehicle stop: fill in THIS auto visit instead of adding one (lib/pg/visit-review.ts). */
   reviewVisitId?: string;
+  /** "Save anyway": the person saw the same-day warning and still wants this visit. */
+  saveAnyway?: boolean;
 };
 
 function clean(value: unknown): string {
@@ -71,6 +74,17 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ success: false, error: "Log in first." }, { status: 401, headers: noStore });
       }
       return NextResponse.json({ success: true, ...(await visitFilterLists()) }, { headers: noStore });
+    }
+
+    // ?deleted=1: Visits -> Deleted visits (owner only): visits removed with
+    // Delete visit (migration 116), newest first, to open and restore.
+    if (request.nextUrl.searchParams.get("deleted") === "1") {
+      const noStore = { "Cache-Control": "no-store" };
+      const identity = await getAdminIdentity(request);
+      if (identity?.role !== "owner") {
+        return NextResponse.json({ success: false, error: "Only the owner can see deleted visits." }, { status: 403, headers: noStore });
+      }
+      return NextResponse.json({ success: true, deleted: await listDeletedVisits() }, { headers: noStore });
     }
 
     // DATA_SOURCE_VISITS=postgres: the same list, in the same shape, without
@@ -236,6 +250,30 @@ export async function POST(request: NextRequest) {
     // "Fill in details" on a vehicle stop: the same auto visit is filled in and
     // counts from now on. No new visit is made.
     const reviewVisitId = clean(body.reviewVisitId);
+
+    // Same account, same person, same day already saved: ask first
+    // ("Greg already logged a visit here today at 3:42 PM. Save anyway?").
+    // The form sends saveAnyway: true when they tap Save anyway. Never blocks a
+    // save when the check itself fails.
+    if (!body.saveAnyway && (visitsOnPostgres() || reviewVisitId)) {
+      try {
+        const found = await sameDayVisit({
+          accountId: payload.accountId,
+          accountName: payload.accountName,
+          date: payload.visitDate,
+          person: payload.completedBy,
+          except: reviewVisitId,
+        });
+        if (found) {
+          return NextResponse.json(
+            { success: false, duplicate: { visitId: found.visitId, completedBy: found.completedBy, savedAt: found.savedAt }, error: sameDayMessage(found, payload.visitDate) },
+            { status: 409 }
+          );
+        }
+      } catch (error) {
+        console.error("[visits] same-day check:", error instanceof Error ? error.message : error);
+      }
+    }
     if (reviewVisitId) {
       const identity = await getAdminIdentity(request);
       if (!identity) return NextResponse.json({ success: false, error: "Log in first." }, { status: 401 });

@@ -54,7 +54,14 @@ type VisitApiResponse = {
   bouncie?: BouncieTimes | null;
   /** Migration 104: 'pending' = an auto visit waiting for review; it counts nowhere until Fill in details. */
   reviewStatus?: string;
+  /** Migration 116: Delete visit (soft delete) and whether this person may delete / restore it. */
+  deletion?: Deletion;
 };
+
+type Deletion = { deleted: boolean; deletedAt: string; deletedBy: string; reason: string; canDelete: boolean; canRestore: boolean; ready: boolean };
+
+/** Delete visit -> Why? */
+const DELETE_REASONS = ["Duplicate", "Wrong account", "Entered by mistake", "Other"];
 
 // Raw shape returned by GET /api/accounts — only the fields this page reads.
 type Account = {
@@ -178,6 +185,15 @@ export default function VisitDetailPage() {
   const [dismissError, setDismissError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Delete visit (soft delete, migration 116): hidden everywhere, kept; the owner can restore it.
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleteNote, setDeleteNote] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState("");
 
   // Visits store an Account ID that uses a different scheme than Accounts'
   // own accountId (e.g. visit "ACC-186A2" vs account "key-impact-sales--
@@ -218,6 +234,7 @@ export default function VisitDetailPage() {
       setEditHistory(data.editHistory || []);
       setBouncie(data.bouncie ?? null);
       setReviewStatus(data.reviewStatus ?? "");
+      setDeletion(data.deletion ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load this visit.");
     } finally {
@@ -343,6 +360,57 @@ export default function VisitDetailPage() {
     }
   }
 
+  async function confirmDelete() {
+    if (!deleteReason) {
+      setDeleteError("Pick why.");
+      return;
+    }
+    if (deleteReason === "Other" && !deleteNote.trim()) {
+      setDeleteError("Add a note saying why.");
+      return;
+    }
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const response = await fetchWithTimeout(`/api/visits/${encodeURIComponent(visitId)}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ reason: deleteReason, note: deleteNote }),
+      });
+      const data = (await response.json()) as { success?: boolean; error?: string };
+      if (!response.ok || !data.success) throw new Error(data.error || "The visit was not deleted.");
+      setDeleteOpen(false);
+      showToast("Visit deleted. It no longer counts anywhere.");
+      router.push("/visits");
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "The visit was not deleted.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function restore() {
+    setRestoring(true);
+    setRestoreError("");
+    try {
+      const response = await fetchWithTimeout(`/api/visits/${encodeURIComponent(visitId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ action: "restore" }),
+      });
+      const data = (await response.json()) as { success?: boolean; error?: string };
+      if (!response.ok || !data.success) throw new Error(data.error || "The visit was not restored.");
+      showToast("Visit restored. It counts again.");
+      await loadVisit();
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : "The visit was not restored.");
+    } finally {
+      setRestoring(false);
+    }
+  }
+
   if (loading) {
     return (
       <Screen title="Visit" backHref="/visits">
@@ -372,6 +440,7 @@ export default function VisitDetailPage() {
   }
 
   const latestEdit = editHistory[0];
+  const deleted = Boolean(deletion?.deleted);
   // Made by Bouncie: it needs info until a manager adds notes.
   const autoVisit = bouncie?.source === "bouncie" || reviewStatus === "pending" || reviewStatus === "dismissed";
   // Waiting for review (migration 104): counts nowhere until Fill in details; or Not a visit.
@@ -394,7 +463,7 @@ export default function VisitDetailPage() {
       title={clean(visit.visitType) || "Visit"}
       subtitle={clean(visit.accountName) || "Unnamed Account"}
       backHref="/visits"
-      onEdit={startEditing}
+      onEdit={deleted ? undefined : startEditing}
       secondaryAction={
         <PinButton
           info={pinInfo}
@@ -404,6 +473,25 @@ export default function VisitDetailPage() {
         />
       }
     >
+      {deleted ? (
+        <Card title="Deleted visit" right={<StatusPill kind="off">Not counted</StatusPill>}>
+          <p className="ui-card-text">
+            Deleted by <span className="ui-strong">{clean(deletion?.deletedBy) || "someone"}</span> on {formatDateTime(deletion?.deletedAt || "")}
+            {deletion?.reason ? ` · ${deletion.reason}` : ""}. It is hidden everywhere but kept, so it can be restored.
+          </p>
+          {deletion?.canRestore ? (
+            <div className="ui-actions-row" style={{ marginTop: 12 }}>
+              <BigButton kind="second" busy={restoring} busyLabel="Restoring…" onClick={() => void restore()}>
+                Restore visit
+              </BigButton>
+            </div>
+          ) : (
+            <p className="ui-muted" style={{ marginTop: 8 }}>Only the owner can restore it.</p>
+          )}
+          {restoreError ? <ErrorBox title="That did not work." text={restoreError} /> : null}
+        </Card>
+      ) : null}
+
       {waiting ? (
         <Card title="🚗 Vehicle stop to review" right={<StatusPill kind="needs-you">Not counted yet</StatusPill>}>
           <p className="ui-card-text">
@@ -597,6 +685,52 @@ export default function VisitDetailPage() {
             {saveError ? <ErrorBox title="The changes were not saved." text={saveError} /> : null}
           </>
         ) : null}
+      </Sheet>
+
+      {deletion?.canDelete ? (
+        <div className="ui-actions-row" style={{ marginTop: 16 }}>
+          <BigButton
+            kind="danger"
+            onClick={() => {
+              setDeleteReason("");
+              setDeleteNote("");
+              setDeleteError("");
+              setDeleteOpen(true);
+            }}
+          >
+            Delete visit
+          </BigButton>
+        </div>
+      ) : null}
+
+      <Sheet
+        open={deleteOpen}
+        title="Delete visit?"
+        text="Why? The visit is hidden everywhere (lists, Last visited, reports, At risk) but kept. The owner can restore it."
+        onClose={() => setDeleteOpen(false)}
+        busy={deleting}
+        actions={
+          <BigButton kind="danger" busy={deleting} busyLabel="Deleting…" onClick={() => void confirmDelete()}>
+            Delete visit
+          </BigButton>
+        }
+      >
+        <div className="ui-chips" role="group" aria-label="Why?" style={{ flexWrap: "wrap" }}>
+          {DELETE_REASONS.map((reason) => (
+            <button key={reason} type="button" className="ui-chip" aria-pressed={deleteReason === reason} onClick={() => setDeleteReason(reason)}>
+              {reason}
+            </button>
+          ))}
+        </div>
+        <TextAreaField
+          label="Note"
+          optional={deleteReason !== "Other"}
+          rows={3}
+          value={deleteNote}
+          onChange={(e) => setDeleteNote(e.target.value)}
+          placeholder={deleteReason === "Other" ? "Say why" : "Anything to add"}
+        />
+        {deleteError ? <ErrorBox title="The visit was not deleted." text={deleteError} /> : null}
       </Sheet>
 
       <Sheet

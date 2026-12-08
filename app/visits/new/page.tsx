@@ -33,6 +33,8 @@ type SaveVisitResponse = {
   message?: string;
   /** The new visit's id. */
   id?: string;
+  /** 409: the same account, person and day is already saved; error is the question to ask. */
+  duplicate?: { visitId: string; completedBy: string; savedAt: string };
 };
 
 function clean(value: unknown): string {
@@ -99,6 +101,8 @@ function NewVisitPageContent() {
   const pinChoice = pinPicked ?? startingPin(pinInfo, "visit", manager);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  // "Greg already logged a visit here today at 3:42 PM. Save anyway?" (POST /api/visits answers 409).
+  const [sameDay, setSameDay] = useState("");
   // Unsaved typing is kept on this computer until Save (app/components/form-draft.tsx).
   const draft = useFormDraft(
     reviewVisitId ? `review-visit:${reviewVisitId}` : `${followUpStep ? "follow-up-visit" : "new-visit"}:${accountIdFromUrl || accountFromUrl}`,
@@ -194,12 +198,13 @@ function NewVisitPageContent() {
     setSubcontractor(clean(selectedAccount.subcontractor));
   }, [selectedAccount, keepManager]);
 
-  async function handleSubmit(event?: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event?: React.FormEvent<HTMLFormElement>, saveAnyway = false) {
     event?.preventDefault();
 
     setSaving(true);
     setMessage("");
     setError("");
+    setSameDay("");
 
     try {
       if (!date) {
@@ -228,6 +233,7 @@ function NewVisitPageContent() {
           followUpNeeded,
           followUpDate,
           ...(reviewVisitId ? { reviewVisitId } : {}),
+          ...(saveAnyway ? { saveAnyway: true } : {}),
         }),
       });
 
@@ -238,6 +244,12 @@ function NewVisitPageContent() {
         data = JSON.parse(text) as SaveVisitResponse;
       } catch {
         throw new Error("Visits API did not return valid JSON while saving.");
+      }
+
+      // Already logged today: ask, and save only after Save anyway.
+      if (response.status === 409 && data.duplicate) {
+        setSameDay(data.error || "A visit for this account, person and day is already saved. Save anyway?");
+        return;
       }
 
       if (!response.ok || data.success === false) {
@@ -294,6 +306,19 @@ function NewVisitPageContent() {
         </p>
       ) : null}
       {error ? <ErrorBox title="That did not work." text={error} /> : null}
+      {sameDay ? (
+        <div className="ui-card" role="alertdialog" aria-label="Visit already logged">
+          <p className="ui-card-text ui-strong">{sameDay}</p>
+          <div className="ui-actions-row" style={{ marginTop: 12 }}>
+            <BigButton busy={saving} busyLabel="Saving…" onClick={() => void handleSubmit(undefined, true)}>
+              Save anyway
+            </BigButton>
+            <BigButton kind="second" disabled={saving} onClick={() => setSameDay("")}>
+              Cancel
+            </BigButton>
+          </div>
+        </div>
+      ) : null}
       <DraftNotice draft={draft} />
 
       <form onSubmit={handleSubmit} className="ui-screen-body" noValidate>
