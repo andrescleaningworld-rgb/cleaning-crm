@@ -1,0 +1,102 @@
+// The one set of assistant actions (docs/voice-actions-plan.md, section 2).
+// Muse voice (/api/muse/actions), and later the Claude connector and Ask
+// Muse, all call these and nothing else. Server only.
+//
+// Step 1 (Dec 2026): the read actions only, which are exactly Ask Muse's
+// lookups (lib/pg/ask-muse.ts runLookup: same permissions, money owner only).
+// Write and send actions are added in later steps with addAction(); each one
+// is a prepare (checks, read-back sentence) + commit (done after "yes") + undo.
+//
+// Never offered, whatever an assistant asks: money, deletes, status changes
+// of existing records (except undoing the assistant's own action), messages
+// to customers, settings, logins.
+
+import { z } from "zod";
+import { LOOKUPS, lookupList, runLookup, type Lookup, type LookupName, type Role } from "@/lib/pg/ask-muse";
+import type { Language } from "@/lib/assistant/speak";
+
+export type ActionKind = "read" | "write" | "send";
+
+/** Who is asking, through which assistant. Built only from that person's own login (lib/assistant/core.ts). */
+export type Actor = {
+  managerAccountId: string;
+  staffId: string;
+  name: string;
+  role: Role;
+  assistant: "muse-voice" | "claude" | "ask-muse";
+  language: Language;
+};
+
+/** What prepare found: the read-back sentence, and what commit needs (saved with the pending action). */
+export type Draft = { ok: true; say: string; data: Record<string, unknown>; accountId?: string; subId?: string } | { ok: false; say: string };
+export type Done = { resultType: string; resultId: string; say: string };
+export type UndoResult = { ok: boolean; say: string };
+export type DoneRecord = { id: string; action: string; draft: Record<string, unknown>; resultType: string; resultId: string; confirmedAt: string };
+
+type Base = { name: string; about: string; ownerOnly?: boolean; input: z.ZodType<Record<string, unknown>> };
+export type ReadAction = Base & { kind: "read"; read: (input: Record<string, unknown>, actor: Actor) => Promise<string> };
+export type WriteAction = Base & {
+  kind: "write" | "send";
+  prepare: (input: Record<string, unknown>, actor: Actor) => Promise<Draft>;
+  commit: (data: Record<string, unknown>, actor: Actor) => Promise<Done>;
+  /** Left out: this action cannot be undone (the read-back must say so). */
+  undo?: (record: DoneRecord, actor: Actor) => Promise<UndoResult>;
+};
+export type AssistantAction = ReadAction | WriteAction;
+
+// The same fields Ask Muse's lookups take (app/api/ask-muse/route.ts LookupSchema), minus the tool name.
+const LookupInput = z
+  .object({
+    accountId: z.string().max(80),
+    name: z.string().max(120),
+    manager: z.string().max(80),
+    status: z.string().max(40),
+    city: z.string().max(80),
+    days: z.number(),
+    from: z.string().max(10),
+    to: z.string().max(10),
+    sub: z.string().max(80),
+    weekdays: z.string().max(120),
+    time: z.string().max(20),
+    minutes: z.number(),
+    near: z.string().max(120),
+    miles: z.number(),
+  })
+  .partial();
+
+const OWNER_ONLY_LOOKUPS: LookupName[] = ["sales_totals"];
+
+/** "find_accounts {name?, …}: what it is" → what it is, per lookup, from Ask Muse's own list. */
+function lookupAbout(name: LookupName): string {
+  const line = lookupList("owner")
+    .split("\n")
+    .find((row) => row.startsWith(`${name} `) || row.startsWith(`${name}:`));
+  return line ? line.slice(name.length).trim() : name;
+}
+
+const actions = new Map<string, AssistantAction>();
+
+for (const name of LOOKUPS) {
+  actions.set(name, {
+    name,
+    kind: "read",
+    about: lookupAbout(name),
+    ownerOnly: OWNER_ONLY_LOOKUPS.includes(name),
+    input: LookupInput,
+    read: (input, actor) => runLookup({ ...(input as Omit<Lookup, "tool">), tool: name }, { role: actor.role, name: actor.name, staffId: actor.staffId }),
+  });
+}
+
+/** Later steps add their write / send actions here. */
+export function addAction(action: AssistantAction): void {
+  actions.set(action.name, action);
+}
+
+export function getAction(name: string): AssistantAction | null {
+  return actions.get(name) ?? null;
+}
+
+/** The actions this person may use (owner-only ones only for the owner). */
+export function actionsFor(role: Role): AssistantAction[] {
+  return [...actions.values()].filter((action) => !action.ownerOnly || role === "owner");
+}
