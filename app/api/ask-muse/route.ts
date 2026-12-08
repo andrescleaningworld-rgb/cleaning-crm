@@ -47,6 +47,8 @@ const LookupSchema = z.object({
   weekdays: z.string().optional(),
   time: z.string().optional(),
   minutes: z.number().optional(),
+  near: z.string().optional(),
+  miles: z.number().optional(),
 });
 const ActionSchema = z
   .object({

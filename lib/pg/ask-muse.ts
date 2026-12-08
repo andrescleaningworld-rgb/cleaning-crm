@@ -1,5 +1,7 @@
 // Ask Muse's data lookups. Server only. READ ONLY: every function here is a
-// SELECT (or a read helper that is one). Muse never writes SQL: it can only
+// SELECT (or a read helper that is one). One exception: whos_free "near" a
+// town or address not seen before looks it up with Google and saves it in
+// geocode_cache, as /api/geocode does. Muse never writes SQL: it can only
 // ask for one of these by name, with a few simple values, and the server runs
 // it with the person's own login.
 //
@@ -25,7 +27,10 @@ import { accountRiskFlags } from "@/lib/pg/account-risk";
 import { flowsReady, listOpenFlows } from "@/lib/pg/account-flow";
 import { getEveningEnds, loadAvailabilitySubs } from "@/lib/pg/availability";
 import { listSubInsurance } from "@/lib/pg/sub-insurance";
-import { checkAll, WEEK_ORDER } from "@/lib/availability";
+import { checkAll, CLOSEST_FALLBACK, NEARBY_MILES, ROOM_WORDS, roomOf, WEEK_ORDER, type Point, type SubAvailability } from "@/lib/availability";
+// The same cache + Google lookup as /api/geocode (the only writes here: a new place is cached).
+import { appendGeocodeCacheEntry, getGeocodeCacheEntry } from "@/lib/data/catalogs";
+import { geocodeAddress } from "@/lib/geocoding";
 import { dayToDate, officeDay } from "@/lib/cleanings";
 import { parseClock, toClock } from "@/lib/schedule-time";
 import { clampMinutesOnSite } from "@/lib/time-on-site";
@@ -75,6 +80,10 @@ export type Lookup = {
   time?: string;
   /** Minutes on site (whos_free). */
   minutes?: number;
+  /** An account name, a town or an address (whos_free). */
+  near?: string;
+  /** Radius around "near", in miles (whos_free; default 10). */
+  miles?: number;
 };
 
 /** What Muse is told it can look up (owner-only ones only for the owner). */
@@ -91,7 +100,7 @@ export function lookupList(role: Role): string {
     "visits {accountId?, manager?, from?, to? (YYYY-MM-DD)}: manager visits, newest first. With {sub}: that sub's own visit log from the sub portal instead.",
     "supply_orders {accountId?, manager?, status?: open|all}: supply orders (sub orders and CW Now crew orders); open ones unless status all.",
     "sub_schedule {accountId? or sub?, status?: active|all}: sub schedules: which sub cleans where, days, times, how often.",
-    "whos_free {weekdays (e.g. \"Monday, Thursday\"), time (e.g. \"19:00\"), minutes?}: which subs are Free / Tight / Busy then (same as Sub Center → Coverage → Who's free?, without miles). Only knows accounts that have a sub schedule.",
+    "whos_free {weekdays (e.g. \"Monday, Thursday\"), time (e.g. \"19:00\"), minutes?, near?, miles?}: which subs are Free / Tight / Busy then (same as Sub Center → Coverage → Who's free?). Only knows accounts that have a sub schedule. When the question names a place or an account (\"near Paramus\", \"close to Acme\", \"for 12 Main St, Clifton\"), ALWAYS pass near: that account name, town or address as said; miles only if they give a distance (default 10). With near, only subs within the miles are listed, nearest first, with how far their closest active account is.",
     "sub_info {sub}: a sub: contact, status, crews, insurance (COI) date, their active accounts.",
     "cw_now_status {accountId?, manager?, status?: not-set-up|not-used|in-use|stopped}: CW Now status per account (⚪ not set up, 🟡 sent not used, 🟢 in use, 🔴 not used in 2+ service days).",
     "new_accounts {manager?}: new accounts still in the 8 setup steps: the step they are on, with whom, stuck or not.",
@@ -435,8 +444,12 @@ async function whosFreeText(lookup: Lookup): Promise<string> {
   if (days.length === 0) return "whos_free: which weekdays? (e.g. Monday, Thursday)";
   if (start === null) return "whos_free: what start time? (e.g. 19:00)";
   const minutes = clampMinutesOnSite(Number(lookup.minutes) > 0 ? Number(lookup.minutes) : 60);
+  const nearText = clip(lookup.near, 120);
+  const place = nearText ? await nearPoint(nearText) : null;
+  if (place && "error" in place) return `whos_free: ${place.error}`;
   const [subs, eveningEnds] = await Promise.all([loadAvailabilitySubs(), getEveningEnds()]);
-  const results = checkAll(subs, { days, start, minutes, point: null }, dayToDate(officeDay()), eveningEnds);
+  const results = checkAll(subs, { days, start, minutes, point: place ? place.point : null }, dayToDate(officeDay()), eveningEnds);
+  if (place) return nearbyText(results, place.label, Number(lookup.miles), `${days.join(", ")} at ${toClock(start)} for ${minutes} min`);
   const order = { free: 0, tight: 1, busy: 2 } as const;
   const sorted = results.sort((a, b) => (a.scheduled === 0 ? 1 : 0) - (b.scheduled === 0 ? 1 : 0) || order[a.status] - order[b.status] || a.name.localeCompare(b.name));
   const label = { free: "Free", tight: "Tight", busy: "Busy" } as const;
@@ -449,6 +462,88 @@ ${listed(
       }${r.unscheduled ? ` · ${r.unscheduled} accounts with no schedule (not counted)` : ""}`
   )
 )}`;
+}
+
+/**
+ * whos_free with "near": the Add Account / Coverage rule (lib/availability.ts):
+ * a sub's distance is from the place to the sub's closest active account with
+ * a map spot (checkAll). Within the radius nearest first; nobody free there:
+ * the nearest free subs beyond it.
+ */
+function nearbyText(results: SubAvailability[], label: string, milesAsked: number, when: string): string {
+  const radius = Number.isFinite(milesAsked) && milesAsked > 0 ? Math.min(milesAsked, 100) : NEARBY_MILES;
+  const miles = (r: SubAvailability) => r.distanceMiles ?? Infinity;
+  const measured = results.filter((r) => r.distanceMiles !== null).sort((a, b) => miles(a) - miles(b) || a.name.localeCompare(b.name));
+  const unplaced = results.length - measured.length;
+  const within = measured.filter((r) => miles(r) <= radius);
+  const isFree = (r: SubAvailability) => roomOf(r) === "room";
+  const word = (r: SubAvailability) => (roomOf(r) === "room" ? "Free" : ROOM_WORDS[roomOf(r)]);
+  const line = (r: SubAvailability) =>
+    `- ${clip(r.name, 60)}${r.contactName && r.contactName !== r.name ? ` (${clip(r.contactName, 40)})` : ""} — ${word(r)} — ${(r.distanceMiles ?? 0).toFixed(1)} mi${
+      r.nearestAccountName ? ` (from their account ${clip(r.nearestAccountName, 60)})` : ""
+    }${r.days.length > 1 ? ` · ${r.days.map((d) => `${d.weekday.slice(0, 3)} ${d.status === "free" ? "Free" : d.status === "tight" ? "Tight" : "Busy"}`).join(", ")}` : ""}`;
+  const head = `whos_free ${when}, near ${label}, within ${radius} mi (miles = to the sub's closest active account; next weeks checked): ${count(within.length)} subs`;
+  const parts = [head, listed(within.map(line))];
+  if (!within.some(isFree)) {
+    const beyond = measured.filter((r) => miles(r) > radius && isFree(r)).slice(0, CLOSEST_FALLBACK);
+    parts.push(
+      beyond.length
+        ? `Nobody is free within ${radius} mi. Nearest free subs beyond it:\n${beyond.map(line).join("\n")}`
+        : `Nobody is free within ${radius} mi, and no free sub farther out either.`
+    );
+  }
+  if (unplaced) parts.push(`(${unplaced} subs have no active account with a map spot, so no miles: not listed.)`);
+  return parts.join("\n");
+}
+
+type NearAccount = { id: string; account_name: string; address: string | null; city: string | null; latitude: number | null; longitude: number | null };
+
+/** "near": an account (by name), else a town or address (geocode cache, then Google, then cached). */
+async function nearPoint(text: string): Promise<{ point: Point; label: string } | { error: string }> {
+  const sql = getSql();
+  const [accounts, towns] = (await Promise.all([
+    sql.query(
+      `SELECT a.id, a.account_name, a.address, a.city, a.latitude, a.longitude FROM accounts a
+       WHERE ${LIVE} AND a.account_name ILIKE $1
+       ORDER BY (lower(btrim(a.account_name)) = lower($2)) DESC, (a.status_key = 'active') DESC, length(a.account_name), a.account_name LIMIT 6`,
+      [like(text), text]
+    ),
+    sql.query(
+      `SELECT count(*)::int AS n, avg(a.latitude)::float8 AS lat, avg(a.longitude)::float8 AS lng FROM accounts a
+       WHERE ${LIVE} AND lower(btrim(a.city)) = lower($1) AND a.latitude IS NOT NULL AND a.longitude IS NOT NULL`,
+      [text]
+    ),
+  ])) as [NearAccount[], { n: number; lat: number | null; lng: number | null }[]];
+  const isTown = (towns[0]?.n ?? 0) > 0;
+  const exact = accounts.find((a) => a.account_name.trim().toLowerCase() === text.toLowerCase());
+  const account = exact ?? (!isTown && accounts.length === 1 ? accounts[0] : null);
+
+  if (account) {
+    const label = `the account ${clip(account.account_name, 80)}`;
+    if (account.latitude !== null && account.longitude !== null) return { point: { lat: Number(account.latitude), lng: Number(account.longitude) }, label };
+    const address = [account.address, account.city].map((part) => clip(part, 120)).filter(Boolean).join(", ");
+    const point = address ? await geocodeCached(address) : null;
+    return point ? { point, label } : { error: `${clip(account.account_name, 80)} has no map spot or address to measure from.` };
+  }
+
+  // A plain town name ("Paramus"): the office works in New Jersey.
+  const query = /[,\d]/.test(text) ? text : `${text}, NJ`;
+  const point = await geocodeCached(query);
+  if (point) return { point, label: query };
+  // Google could not be asked or found nothing: the middle of our own accounts in that town.
+  const town = towns[0];
+  if (isTown && town.lat !== null && town.lng !== null) return { point: { lat: Number(town.lat), lng: Number(town.lng) }, label: `${clip(text, 60)} (middle of our ${town.n} accounts there)` };
+  if (accounts.length > 1) return { error: `which account or place? Several accounts match "${text}": ${accounts.map((a) => clip(a.account_name, 60)).join("; ")}.` };
+  return { error: `could not find the place "${text}". Try a town with its state, or a full address.` };
+}
+
+async function geocodeCached(address: string): Promise<Point | null> {
+  const cached = await getGeocodeCacheEntry(address);
+  if (cached) return { lat: cached.latitude, lng: cached.longitude };
+  const found = await geocodeAddress(address);
+  if (!found.ok) return null;
+  await appendGeocodeCacheEntry(address, found.latitude, found.longitude);
+  return { lat: found.latitude, lng: found.longitude };
 }
 
 async function subInfoText(lookup: Lookup, who: { role: Role }): Promise<string> {
