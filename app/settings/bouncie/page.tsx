@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Field, Screen, SelectField, SkeletonList, StatusPill, friendlyDate, showToast } from "@/app/ui";
 import AccountPickerField from "@/app/components/AccountPickerField";
 
-type Status = { connected: boolean; connectedAt: string; connectedBy: string; bouncieUser: string; lastCheckedAt: string; lastError: string; lastWebhookAt: string; lastAutoRunAt: string; lastAutoResult: string; lastAutoOk: boolean };
+type Status = { connected: boolean; connectedAt: string; connectedBy: string; bouncieUser: string; lastCheckedAt: string; lastError: string; lastWebhookAt: string; lastAutoRunAt: string; lastAutoResult: string; lastAutoOk: boolean; lastWebhookRefusedAt?: string; lastWebhookRefusedReason?: string };
 type Rules = { radiusFt: number; minStopMin: number };
 type Vehicle = { imei: string; vin: string; nickname: string; makeModel: string; staffId: string; staffName: string; trackVisits: boolean; inBouncie: boolean };
 type Driver = { staffId: string; name: string; active: boolean; imei: string; trackVisits: boolean };
@@ -137,8 +137,15 @@ export default function BouncieSettingsPage() {
                 </p>
                 <p className="ui-card-text">
                   {status.lastCheckedAt ? `Last checked ${whenText(status.lastCheckedAt)}.` : "Not checked yet."}{" "}
-                  {status.lastWebhookAt ? `Last trip message from Bouncie ${whenText(status.lastWebhookAt)}.` : "No trip messages from Bouncie yet."}
+                  {status.lastWebhookAt ? `Last trip message from Bouncie ${whenText(status.lastWebhookAt)}.` : "Nothing received from Bouncie yet."}
                 </p>
+                {/* Refused for its key (migration 115), and later than the last accepted message. */}
+                {status.lastWebhookRefusedAt && (!status.lastWebhookAt || status.lastWebhookRefusedAt > status.lastWebhookAt) ? (
+                  <p className="ui-field-error">
+                    Bouncie is sending, but the key doesn&apos;t match. Last refused {whenText(status.lastWebhookRefusedAt)}
+                    {status.lastWebhookRefusedReason ? `: ${status.lastWebhookRefusedReason}` : "."} Visits still come in from the 15-minute check.
+                  </p>
+                ) : null}
                 {status.lastError ? <p className="ui-field-error">The last check did not finish: {status.lastError}</p> : null}
                 <p className={status.lastAutoRunAt && !status.lastAutoOk ? "ui-field-error" : "ui-card-text"}>
                   {status.lastAutoRunAt

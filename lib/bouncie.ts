@@ -65,6 +65,13 @@ export function webhookAllowed(headers: Headers): boolean {
   return false;
 }
 
+/** Why a webhook request was refused, for Settings -> Bouncie (never the key itself). */
+export function webhookRefusal(headers: Headers): string {
+  if (!webhookKey()) return "The webhook key is not set in the app.";
+  const sent = ["authorization", "x-bouncie-authorization"].some((name) => (headers.get(name) ?? "").trim() !== "");
+  return sent ? "The key it sent does not match." : "It sent no key.";
+}
+
 /* ---------- token encryption ---------- */
 
 // The key comes from the client secret, so no extra setting is needed. If the
@@ -276,6 +283,71 @@ export function tripEndPoint(trip: BouncieTrip): Point | null {
     }
   }
   return lastPolylinePoint(raw);
+}
+
+/** The first [lon, lat] pair in a GeoJSON value. */
+function firstGeoJsonPoint(value: unknown): Point | null {
+  if (Array.isArray(value)) {
+    if (value.length >= 2 && typeof value[0] === "number" && typeof value[1] === "number") {
+      return validPoint(value[1], value[0]) ? { lat: value[1], lon: value[0] } : null;
+    }
+    for (const item of value) {
+      const found = firstGeoJsonPoint(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (value && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    for (const key of ["coordinates", "geometry", "features", "geometries"]) {
+      if (key in object) {
+        const found = firstGeoJsonPoint(object[key]);
+        if (found) return found;
+      }
+    }
+  }
+  return null;
+}
+
+/** The first point of a Google encoded polyline (precision 5). */
+function firstPolylinePoint(encoded: string): Point | null {
+  let index = 0;
+  const next = (): number | null => {
+    let result = 0;
+    let shift = 0;
+    for (;;) {
+      if (index >= encoded.length) return null;
+      const byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63) return null;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+      if (byte < 0x20) break;
+    }
+    return result & 1 ? ~(result >> 1) : result >> 1;
+  };
+  const lat = next();
+  const lon = next();
+  return lat !== null && lon !== null && validPoint(lat / 1e5, lon / 1e5) ? { lat: lat / 1e5, lon: lon / 1e5 } : null;
+}
+
+/**
+ * Where a trip started: the first point of its gps. The start of the NEXT trip
+ * is where the vehicle was parked, which is more reliable than the end of the
+ * trip before: Bouncie can still be sending that trip's last stretch.
+ */
+export function tripStartPoint(trip: BouncieTrip): Point | null {
+  const gps = trip.gps;
+  if (gps && typeof gps === "object") return firstGeoJsonPoint(gps);
+  const raw = text(gps);
+  if (!raw) return null;
+  if (raw.startsWith("{") || raw.startsWith("[")) {
+    try {
+      return firstGeoJsonPoint(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+  return firstPolylinePoint(raw);
 }
 
 /** Feet between two points (haversine). */

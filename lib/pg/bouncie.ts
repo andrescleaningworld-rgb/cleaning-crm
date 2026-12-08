@@ -11,7 +11,12 @@
 //   1. A tracked vehicle's trip ends (webhook tripEnd, or the 15-minute check
 //      reading Bouncie's trip list). Where it ended is the last point of the
 //      trip's GPS (Bouncie's tripEnd has no location). Only that point is kept.
-//   2. The nearest account within the radius gets a stop ("waiting").
+//      Where it parked = the FIRST point of the vehicle's NEXT trip when
+//      there is one (Bouncie can still be sending the last stretch of the trip
+//      that just ended, so its own last point can be short of the real stop);
+//      the trip's own last point only while there is no next trip yet. A trip
+//      that found no account is looked at once more an hour after it ended.
+//   2. The nearest ACTIVE account within the radius gets a stop ("waiting").
 //   3. The stop becomes a visit once it has lasted the minimum: when the next
 //      trip starts (that start is the departure), or when the check sees the
 //      vehicle still parked there after the minimum. Shorter stops ("short")
@@ -43,6 +48,7 @@ import {
   revokeToken,
   text,
   tripEndPoint,
+  tripStartPoint,
   when,
   type BouncieTokens,
   type BouncieTrip,
@@ -89,6 +95,9 @@ type ConnectionRow = {
   /** Migration 111; missing before it. */
   last_auto_run_at?: string | Date | null;
   last_auto_result?: string;
+  /** Migration 115; missing before it. */
+  last_webhook_refused_at?: string | Date | null;
+  last_webhook_refused_reason?: string;
 };
 
 async function connectionRow(): Promise<ConnectionRow | null> {
@@ -109,6 +118,9 @@ export type BouncieStatus = {
   lastAutoResult: string;
   /** false when that call was an error or turned away. */
   lastAutoOk: boolean;
+  /** The last webhook request refused for its key (migration 115; '' = none). */
+  lastWebhookRefusedAt: string;
+  lastWebhookRefusedReason: string;
 };
 
 const CHECK_RUNNING = "Checking now…";
@@ -135,7 +147,25 @@ export async function bouncieStatus(): Promise<BouncieStatus> {
     lastAutoRunAt: iso(row?.last_auto_run_at),
     lastAutoResult: autoResult,
     lastAutoOk: !/^(Error|Turned away)/.test(autoResult),
+    lastWebhookRefusedAt: iso(row?.last_webhook_refused_at),
+    lastWebhookRefusedReason: row?.last_webhook_refused_reason ?? "",
   };
+}
+
+/**
+ * A webhook request refused for its key (Settings -> Bouncie: "Bouncie is
+ * sending, but the key doesn't match"). Never the key itself. Never throws:
+ * before migration 115, or with no connection row, it records nothing.
+ * Anyone who finds the URL can set this line too; it changes nothing else.
+ */
+export async function recordWebhookRefused(reason: string): Promise<void> {
+  try {
+    await getSql()`UPDATE bouncie_connection SET last_webhook_refused_at = now(), last_webhook_refused_reason = ${reason.slice(0, 200)} WHERE id = 1`;
+  } catch (error) {
+    // 42703 = migration 115 has not run here; 42P01 = migration 101 has not.
+    const code = (error as { code?: string }).code;
+    if (code !== "42703" && code !== "42P01") console.error("[bouncie webhook] record refused:", errorText(error));
+  }
 }
 
 /**
@@ -434,7 +464,7 @@ async function trackedVehicle(imei: string): Promise<TrackedVehicle | null> {
 
 /* ---------- trips -> stops -> visits ---------- */
 
-/** The nearest account within the radius (live accounts with a location). */
+/** The nearest Active account within the radius (live accounts with a location). */
 async function nearestAccount(point: Point, radiusFt: number): Promise<{ id: string; feet: number } | null> {
   // A box first (1 degree of latitude is about 364,000 ft), then the exact distance.
   const dLat = radiusFt / 364_000;
@@ -442,6 +472,7 @@ async function nearestAccount(point: Point, radiusFt: number): Promise<{ id: str
   const rows = (await getSql()`
     SELECT id, latitude, longitude FROM accounts
     WHERE id IS NOT NULL AND (to_jsonb(accounts)->>'deleted_at') IS NULL AND NOT COALESCE(is_test, FALSE)
+      AND status_key = 'active'
       AND latitude BETWEEN ${point.lat - dLat} AND ${point.lat + dLat}
       AND longitude BETWEEN ${point.lon - dLon} AND ${point.lon + dLon}
   `) as { id: string; latitude: number; longitude: number }[];
@@ -481,6 +512,10 @@ async function handleTripStart(imei: string, transactionId: string, startedAt: D
   `) as { id: number }[];
   for (const stop of stops) await settleStop(Number(stop.id), minStopMin);
 }
+
+/** "No account nearby" on the first look; RECHECKED once an hour later (never again). */
+const NO_ACCOUNT = "no account";
+const NO_ACCOUNT_RECHECKED = "no account, rechecked";
 
 type TripEndInput = { imei: string; transactionId: string; endedAt: Date; startedAt?: Date | null; endPoint?: Point | null };
 
@@ -522,38 +557,70 @@ async function handleTripEnd(input: TripEndInput, seen: "webhook" | "check", set
       return dayOld ? "no location" : "location not ready";
     }
 
-    const account = await nearestAccount(point, settings.radiusFt);
-    await getSql()`
-      UPDATE bouncie_trips SET end_lat = ${point.lat}, end_lon = ${point.lon}, end_outcome = ${account ? "stop" : "no account"} WHERE transaction_id = ${input.transactionId}
-    `;
-    if (!account) return "no account";
-
-    // At the office, or at an account on the ignore list (migration 105): kept as 'ignored', never a visit.
-    const ignored = await isIgnoredStop(account.id, point);
-    const inserted = (await getSql()`
-      INSERT INTO bouncie_stops (arrive_trip, imei, staff_id, account_id, distance_ft, arrived_at, status)
-      VALUES (${input.transactionId}, ${input.imei}, ${vehicle.staff_id}, ${account.id}, ${Math.round(account.feet)}, ${input.endedAt.toISOString()}, ${ignored ? "ignored" : "waiting"})
-      ON CONFLICT (arrive_trip) DO NOTHING
-      RETURNING id
-    `) as { id: number }[];
-    if (inserted.length === 0) return "already done";
-    const stopId = Number(inserted[0].id);
-    // The next trip may have started before this end was handled: that start is the departure.
-    const next = (await getSql()`
-      SELECT transaction_id, started_at FROM bouncie_trips
-      WHERE imei = ${input.imei} AND transaction_id <> ${input.transactionId} AND started_at IS NOT NULL AND started_at >= ${input.endedAt.toISOString()}
-      ORDER BY started_at LIMIT 1
-    `) as { transaction_id: string; started_at: string | Date }[];
-    if (next[0]) {
-      await getSql()`
-        UPDATE bouncie_stops SET departed_at = ${iso(next[0].started_at)}, depart_trip = ${next[0].transaction_id} WHERE id = ${stopId} AND departed_at IS NULL
-      `;
-    }
-    await settleStop(stopId, settings.minStopMin);
-    return ignored ? "ignored" : "stop";
+    return await stopAtPoint(input, vehicle, point, settings, NO_ACCOUNT);
   } catch (error) {
     // Let the claim go: the next check tries this trip again.
     await getSql()`UPDATE bouncie_trips SET end_done_at = NULL, end_outcome = '' WHERE transaction_id = ${input.transactionId}`;
+    throw error;
+  }
+}
+
+/**
+ * The trip ended at this point: the nearest Active account within the radius
+ * gets a stop. Saves the point and the outcome on the trip.
+ */
+async function stopAtPoint(input: TripEndInput, vehicle: TrackedVehicle, point: Point, settings: BouncieSettings, noAccount: string): Promise<string> {
+  const account = await nearestAccount(point, settings.radiusFt);
+  await getSql()`
+    UPDATE bouncie_trips SET end_lat = ${point.lat}, end_lon = ${point.lon}, end_outcome = ${account ? "stop" : noAccount} WHERE transaction_id = ${input.transactionId}
+  `;
+  if (!account) return "no account";
+
+  // At the office, or at an account on the ignore list (migration 105): kept as 'ignored', never a visit.
+  const ignored = await isIgnoredStop(account.id, point);
+  const inserted = (await getSql()`
+    INSERT INTO bouncie_stops (arrive_trip, imei, staff_id, account_id, distance_ft, arrived_at, status)
+    VALUES (${input.transactionId}, ${input.imei}, ${vehicle.staff_id}, ${account.id}, ${Math.round(account.feet)}, ${input.endedAt.toISOString()}, ${ignored ? "ignored" : "waiting"})
+    ON CONFLICT (arrive_trip) DO NOTHING
+    RETURNING id
+  `) as { id: number }[];
+  if (inserted.length === 0) return "already done";
+  const stopId = Number(inserted[0].id);
+  // The next trip may have started before this end was handled: that start is the departure.
+  const next = (await getSql()`
+    SELECT transaction_id, started_at FROM bouncie_trips
+    WHERE imei = ${input.imei} AND transaction_id <> ${input.transactionId} AND started_at IS NOT NULL AND started_at >= ${input.endedAt.toISOString()}
+    ORDER BY started_at LIMIT 1
+  `) as { transaction_id: string; started_at: string | Date }[];
+  if (next[0]) {
+    await getSql()`
+      UPDATE bouncie_stops SET departed_at = ${iso(next[0].started_at)}, depart_trip = ${next[0].transaction_id} WHERE id = ${stopId} AND departed_at IS NULL
+    `;
+  }
+  await settleStop(stopId, settings.minStopMin);
+  return ignored ? "ignored" : "stop";
+}
+
+/**
+ * A trip that found no account is looked at once more, an hour or more after
+ * it ended, with the point given (by then the next trip's start, or the trip's
+ * full route). Claimed by its outcome, so it runs once; still nothing nearby
+ * = "no account, rechecked", never looked at again.
+ */
+async function recheckTripEnd(input: TripEndInput, point: Point, settings: BouncieSettings): Promise<string> {
+  const vehicle = await trackedVehicle(input.imei);
+  if (!vehicle) return "not tracked";
+  const claimed = (await getSql()`
+    UPDATE bouncie_trips SET end_outcome = 'rechecking'
+    WHERE transaction_id = ${input.transactionId} AND end_outcome = ${NO_ACCOUNT} AND end_done_at IS NOT NULL
+    RETURNING transaction_id
+  `) as unknown[];
+  if (claimed.length === 0) return "already done";
+  try {
+    return await stopAtPoint(input, vehicle, point, settings, NO_ACCOUNT_RECHECKED);
+  } catch (error) {
+    // Let it go: the next check tries again.
+    await getSql()`UPDATE bouncie_trips SET end_outcome = ${NO_ACCOUNT} WHERE transaction_id = ${input.transactionId} AND end_outcome = 'rechecking'`;
     throw error;
   }
 }
@@ -685,8 +752,10 @@ export async function handleWebhook(event: WebhookEvent): Promise<string> {
 
   const endedAt = when(event.end?.timestamp);
   if (!endedAt) return "ignored";
-  const token = (await trackedVehicle(imei)) ? await accessToken() : null;
-  return handleTripEnd({ imei, transactionId, endedAt }, "webhook", settings, token);
+  // Only the trip is saved here: right after it ends Bouncie may not have its
+  // whole route, so where it parked is decided by the 15-minute check (from
+  // the next trip's start when there is one). No token = "location not ready".
+  return handleTripEnd({ imei, transactionId, endedAt }, "webhook", settings, null);
 }
 
 /* ---------- the check (cron, every 15 minutes) ---------- */
@@ -740,6 +809,8 @@ export async function runCheck(): Promise<CheckResult> {
     const visitsBefore = await autoStopCount();
     const now = new Date();
     const from = new Date(now.getTime() - 2 * 86_400_000);
+    // Per vehicle, its trips (oldest first): where each trip parked, for the trips handled below too.
+    const parkedAt = new Map<string, Point | null>();
     for (const { imei } of tracked) {
       timeLeft();
       const trips = await bouncieGet<BouncieTrip[]>(token, "trips", {
@@ -752,14 +823,35 @@ export async function runCheck(): Promise<CheckResult> {
         .map((trip) => ({ trip, id: text(trip.transactionId), start: when(trip.startTime), end: when(trip.endTime) }))
         .filter((t) => t.id && t.start)
         .sort((a, b) => a.start!.getTime() - b.start!.getTime());
+      // Where each trip parked: the first point of the next trip, else (no next trip yet) its own last point.
+      list.forEach((t, i) => {
+        const next = list[i + 1];
+        const nextStart = next && t.end && next.start!.getTime() >= t.end.getTime() ? tripStartPoint(next.trip) : null;
+        parkedAt.set(t.id, nextStart ?? tripEndPoint(t.trip));
+      });
+      // "No account nearby" trips that ended an hour or more ago: looked at once more.
+      const recheck = new Set(
+        (
+          (await getSql()`
+            SELECT transaction_id FROM bouncie_trips
+            WHERE imei = ${imei} AND end_outcome = ${NO_ACCOUNT} AND end_done_at IS NOT NULL
+              AND ended_at < now() - interval '1 hour' AND ended_at >= ${from.toISOString()}
+          `) as { transaction_id: string }[]
+        ).map((row) => row.transaction_id)
+      );
       for (const t of list) {
+        timeLeft();
         result.trips += 1;
         // Start first (the departure from the stop before), then the end (a new stop). Each runs once per trip.
         await handleTripStart(imei, t.id, t.start!, "check", settings.minStopMin);
-        if (t.end) {
-          const outcome = await handleTripEnd({ imei, transactionId: t.id, endedAt: t.end, startedAt: t.start, endPoint: tripEndPoint(t.trip) }, "check", settings, token);
-          if (outcome === "stop") result.stops += 1;
-        }
+        if (!t.end) continue;
+        const input = { imei, transactionId: t.id, endedAt: t.end, startedAt: t.start, endPoint: parkedAt.get(t.id) ?? null };
+        const point = input.endPoint;
+        const outcome =
+          recheck.has(t.id) && point
+            ? await recheckTripEnd(input, point, settings)
+            : await handleTripEnd(input, "check", settings, token);
+        if (outcome === "stop") result.stops += 1;
       }
     }
     // Trip ends whose location was not ready last time (the webhook came first).
@@ -772,7 +864,13 @@ export async function runCheck(): Promise<CheckResult> {
     for (const trip of pending) {
       timeLeft();
       await handleTripEnd(
-        { imei: trip.imei, transactionId: trip.transaction_id, endedAt: new Date(trip.ended_at), startedAt: trip.started_at ? new Date(trip.started_at) : null },
+        {
+          imei: trip.imei,
+          transactionId: trip.transaction_id,
+          endedAt: new Date(trip.ended_at),
+          startedAt: trip.started_at ? new Date(trip.started_at) : null,
+          endPoint: parkedAt.get(trip.transaction_id) ?? null,
+        },
         "check",
         settings,
         token

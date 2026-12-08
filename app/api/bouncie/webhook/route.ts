@@ -11,13 +11,17 @@
 // (Bouncie would take it as a new webhook key). Never logs the key.
 
 import { NextRequest, NextResponse } from "next/server";
-import { webhookAllowed } from "@/lib/bouncie";
-import { handleWebhook, type WebhookEvent } from "@/lib/pg/bouncie";
+import { webhookAllowed, webhookRefusal } from "@/lib/bouncie";
+import { handleWebhook, recordWebhookRefused, type WebhookEvent } from "@/lib/pg/bouncie";
 
 export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
-  if (!webhookAllowed(request.headers)) return NextResponse.json({ success: false }, { status: 401 });
+  if (!webhookAllowed(request.headers)) {
+    // Settings -> Bouncie: "Bouncie is sending, but the key doesn't match" (migration 115). Never the key.
+    await recordWebhookRefused(webhookRefusal(request.headers));
+    return NextResponse.json({ success: false }, { status: 401 });
+  }
   let event: WebhookEvent;
   try {
     event = (await request.json()) as WebhookEvent;
