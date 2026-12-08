@@ -6,7 +6,7 @@
 // "muse-voice" in assistant_actions; the Activity Log says "Muse (drive) for
 // <person>". The words come from /api/recordings/transcribe (Meta).
 //
-// POST { text, pendingId?, history?: [{ heard, said }] }
+// POST { text, pendingId?, history?: [{ heard, said }], language? (the last turn's) }
 //   → { success, say, language, pendingId?, expiresAt? }
 
 import { NextRequest, NextResponse } from "next/server";
@@ -24,12 +24,15 @@ export async function POST(request: NextRequest) {
     if (!identity?.accountId) return NextResponse.json({ success: false, say: "Log in first.", error: "Log in first." }, { status: 401, ...noStore });
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     const text = String(body.text ?? "").trim().slice(0, 600);
-    const language = languageOf(text);
+    // A short answer ("yes", "sí", "deshaz eso") keeps the conversation's language; anything longer is read from its words.
+    const before = body.language === "es" ? "es" : body.language === "en" ? "en" : null;
+    const short = text.split(/s+/).filter(Boolean).length <= 3;
+    const language = /^s*(s[ií]|dale|hazlo|claro|deshaz|deshazlo|anula|cancela)/i.test(text) ? "es" : short && before ? before : languageOf(text);
     if (!museOn()) return NextResponse.json({ success: false, say: language === "es" ? "Muse no está listo aquí." : "Muse is not set up here.", language }, { status: 503, ...noStore });
 
     const who = await actorFor(identity.accountId, "muse-voice", language);
     if ("refuse" in who) return NextResponse.json({ success: false, say: who.refuse.say, language }, { status: who.refuse.status, ...noStore });
-    const actor = { ...who.actor, via: "Muse (drive)" };
+    const actor = { ...who.actor, via: "Muse (drive)", origin: new URL(request.url).origin };
 
     const history = (Array.isArray(body.history) ? (body.history as DriveTurn[]) : []).slice(-3);
     const answer = await driveTurn(actor, text, String(body.pendingId ?? ""), history);

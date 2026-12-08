@@ -68,7 +68,8 @@ export async function getAccountSummary(accountId: string): Promise<AccountSumma
 
   const [visits, updates, extraJobs, complaints, todos, sales, photos, subOrders, crewOrders] = await Promise.all([
     total("visits", "account_id_raw", "account_name"),
-    total("account_updates", "account_id_raw", "account_name"),
+    // Not the ones hidden by a voice "undo" (migration 114; read through to_jsonb so it works before it runs).
+    total("(SELECT * FROM account_updates WHERE (to_jsonb(account_updates)->>'hidden_at') IS NULL)", "account_id_raw", "account_name"),
     // Open = set up, not yet done or cancelled.
     total("extra_jobs", "account_id", "account_name", `lower(btrim(t.status)) NOT IN ('done', 'cancelled', 'canceled')`),
     // Open = not closed and not resolved, as the Complaints page reads it.

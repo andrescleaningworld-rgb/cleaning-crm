@@ -1,6 +1,11 @@
 # Voice actions: plan
 
-Status: PLAN ONLY (Dec 8, 2026). Nothing here is built. No code, no migrations yet.
+Status (Dec 8, 2026):
+- **Step 1 built** (f56c4a8): the core, reads, read-back + confirm, undo, the Settings switch, migration 113 (on production).
+- **Drive mode built** (f2765a8): `/drive`, hands-free Muse inside the CRM with the person's own login. The outside Muse agent is dropped: Muse lives in the CRM. `/api/muse/actions` stays as it is.
+- **Step 2 built** (not committed yet): the five writes below, in `lib/assistant/writes.ts`, usable from Drive mode and `/api/muse/actions`. Migration **114** (hidden mark on account updates) is written, **not run**.
+
+The rest of this file is the original plan; section 6a records what step 2 actually does.
 
 Goal: an assistant can do everyday CRM work by voice, hands free, safely. Two assistants share **one** set of actions:
 
@@ -201,6 +206,23 @@ Ask Muse keeps its card and buttons. `speak()` is only for voice.
 
 1. **Core**: `lib/assistant/` registry, pending actions, Activity Log role, the Settings switch, migration (`assistant_actions` + switch). Reads only, through `/api/muse/actions`.
 2. **Low-risk writes**: `pin`, `pin_done`, `add_account_update`, `add_cw_now_task` (moving the bridge on top of it), `log_visit`, with undo.
+### 6a. Step 2 as built
+
+| Action | Saves with | Read-back says | Undo |
+|---|---|---|---|
+| `log_visit` {account, text, visitType?, date?} | `addVisit` (the Visits form's save), manager = the person | account, type, day, the note | marked "Not a visit" (`review_status = 'dismissed'`, migration 104), only if the visit was not edited since. A check-in "OK" paper the visit took down stays down. |
+| `add_cw_now_task` {account, text, dueDate?} | `createTask` + `deliverNewTask` (the office's Save and send), to the account's assigned sub | sub, account, task, due day, and "Their team gets a text" (or an email / nobody, as it will really go) | `cancelTask` (calendar event removed; the sub sees it cancelled) |
+| `pin` {text, square?, account?} | `pinPaper` + `notifyBoardSquare` | the words, whose square, the account, and "<name> gets a text" when that will happen | the paper is taken down (Done tray, "Undone by voice (<name>)") |
+| `pin_done` {paper, account?} | the board's own Done: `finishToDoOfPin`, `afterToDoDone`, `finishProblemOfPin`, `finishPaper` | which paper | pinned back (`finishPaper` off + reopen), only if still in the Done tray as voice left it |
+| `add_account_update` {account, text} | `addAccountUpdate`, type Note, no email | the account and the note, "No email goes out", and until 114 runs "This one can't be undone yet" | hidden (`hidden_at`, migration 114); hidden updates leave the Updates list and the account Summary |
+
+- Accounts by name: exact name first, then part of the name, then every word of it ("AAMCO Ridgefield Park" finds "AAMCO - Ridgefield Park"). Two to five matches: Muse asks which one, naming the town when names repeat. More: "say more of the name". Never a guess.
+- Papers by words or account: more than one match, Muse names up to three and asks. Extra jobs and CW Now to-dos are refused ("on its own page"), as on the board.
+- `add_cw_now_task` counts as a **send** (10 an hour); the others as writes (30 an hour).
+- A stop the person should hear (a visit to-do's pin, a portal pin) is said as it is; nothing is saved.
+- Drive mode: short answers ("yes", "sí", "deshaz eso") keep the conversation's language.
+- Tested on practice as Greg, Dec 8: each action read-back → yes → done → undo; "no" drops it; "Columbia" asked which of 3, "the first one" picked it; Spanish visit end to end; a price change refused. Migration 114's hide tested inside a transaction that was rolled back.
+
 3. **Complaints and the extra-job paper**: `create_complaint` (with the void mark), `create_extra_job`.
 4. **`text_sub`**.
 5. **Claude connector**: `/api/mcp` + OAuth + token table + Revoke.

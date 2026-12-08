@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
     const key = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
     const who = await actorFromVoiceKey(key, language);
     if ("refuse" in who) return reply(who.refuse);
-    const { actor } = who;
+    const actor = { ...who.actor, origin: new URL(request.url).origin };
 
     const op = String(body.op ?? "");
     if (op === "list") return NextResponse.json({ success: true, person: actor.name, role: actor.role, actions: listFor(actor) }, noStore);

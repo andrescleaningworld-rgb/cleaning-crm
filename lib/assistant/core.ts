@@ -32,6 +32,7 @@ import { logActivity } from "@/lib/activityLog";
 import { getIdentityRoster } from "@/lib/managerAccounts";
 import { actionsFor, getAction, type Actor, type DoneRecord } from "@/lib/assistant/registry";
 import { spokenLookup, spokenLine, type Language } from "@/lib/assistant/speak";
+import { SayError } from "@/lib/assistant/say-error";
 
 export type { Actor } from "@/lib/assistant/registry";
 export type AssistantName = Actor["assistant"];
@@ -316,7 +317,8 @@ export async function confirm(actor: Actor, actionId: string): Promise<Answer> {
     console.error(`[assistant] ${row.action} failed:`, message);
     await sql`UPDATE assistant_actions SET status = 'failed', error = ${message.slice(0, 300)} WHERE id = ${row.id}`;
     await logIt(actor, "create", row.action, row.id, `Failed: ${row.say}`, row.account_id, row.sub_id);
-    return answer(false, 500, phrase(language, "failed"));
+    // A stop the person should hear (nothing was saved): said as it is.
+    return answer(false, error instanceof SayError ? 409 : 500, error instanceof SayError ? error.message : phrase(language, "failed"));
   }
 }
 
@@ -346,7 +348,7 @@ export async function undo(actor: Actor, actionId?: string): Promise<Answer> {
   const row = claimed[0];
   if (!row) return answer(false, 409, phrase(language, "nothingToUndo"));
 
-  const record: DoneRecord = { id: row.id, action: row.action, draft: row.draft ?? {}, resultType: row.result_type, resultId: row.result_id, confirmedAt: String(row.confirmed_at ?? "") };
+  const record: DoneRecord = { id: row.id, action: row.action, draft: row.draft ?? {}, resultType: row.result_type, resultId: row.result_id, confirmedAt: row.confirmed_at ? new Date(row.confirmed_at).toISOString() : new Date().toISOString() };
   try {
     const result = await action.undo(record, actor);
     if (!result.ok) {

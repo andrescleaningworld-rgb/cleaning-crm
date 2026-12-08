@@ -118,7 +118,7 @@ export default function DrivePage() {
         const response = await fetch("/api/assistant/drive", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, pendingId: pending.current, history: history.current.slice(-3) }),
+          body: JSON.stringify({ text, pendingId: pending.current, history: history.current.slice(-3), language: lang.current }),
         });
         const data = (await response.json().catch(() => ({}))) as { say?: string; language?: Language; pendingId?: string };
         const as: Language = data.language === "es" ? "es" : "en";
@@ -199,7 +199,7 @@ export default function DrivePage() {
         ) : null}
         {!heard && !reply && !note ? (
           <p className="drive-hint">
-            {on ? "Ask: “How many open complaints do we have?”" : "Tap the mic, then talk. Say “stop” to end. Keep this screen open while you drive."}
+            {on ? "Ask: “How many open complaints?” or say: “Pin a note for me: call the bank.”" : "Tap the mic, then talk. Say “stop” to end. Keep this screen open while you drive."}
           </p>
         ) : null}
         {note ? <p className="drive-note">{note}</p> : null}

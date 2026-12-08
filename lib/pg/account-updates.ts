@@ -58,12 +58,13 @@ const clean = (value: unknown) => String(value ?? "").trim();
 // The sheet's id columns were formulas; a broken one left "#REF!" in the cell. Apps Script answered "" for those.
 const noSheetError = (value: string) => (/^#[A-Z0-9/]+[!?]?$/.test(value.trim()) ? "" : value);
 
-/** Every update, oldest first (the order the sheet had; new ones are added at the end). */
+/** Every update, oldest first (the order the sheet had; new ones are added at the end). Not the hidden ones (migration 114). */
 export async function listAccountUpdates(): Promise<AccountUpdateRow[]> {
   const sql = getSql();
   const rows = (await sql`
     SELECT update_id_raw, to_char(update_date, 'YYYY-MM-DD') AS update_date, update_date_raw, account_id_raw, account_name, update_type, update_title, created_by, notes, notify_email, follow_up_needed, follow_up_date_raw
     FROM account_updates
+    WHERE (to_jsonb(account_updates)->>'hidden_at') IS NULL
     ORDER BY (source_row IS NULL), source_row, id
   `) as DbRow[];
   return rows.map((row) => ({
@@ -165,4 +166,36 @@ export async function addAccountUpdate(input: NewAccountUpdate): Promise<{ id: s
     }
   }
   return { id, emailed };
+}
+
+/* ---------- Hidden updates (migration 114): a voice "undo that" ---------- */
+
+let hiddenReady = false;
+/** True once migration 114 is on this database (account_updates.hidden_at). Only "yes" is remembered. */
+export async function hiddenUpdatesReady(): Promise<boolean> {
+  if (hiddenReady) return true;
+  try {
+    const rows = (await getSql()`
+      SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'account_updates' AND column_name IN ('hidden_at', 'hidden_by')
+    `) as { n: number }[];
+    hiddenReady = rows[0]?.n === 2;
+  } catch {
+    return false;
+  }
+  return hiddenReady;
+}
+
+/** Hides one update (never deletes it). False when it is not there, already hidden, or edited since `savedAt`. */
+export async function hideAccountUpdate(updateId: string, by: string, savedAt: string): Promise<"hidden" | "gone" | "changed"> {
+  if (!(await hiddenUpdatesReady())) throw new Error("Hiding updates needs database update 114.");
+  const sql = getSql();
+  const rows = (await sql`
+    SELECT (to_jsonb(account_updates)->>'hidden_at') IS NOT NULL AS hidden, updated_at > (${savedAt}::timestamptz + interval '2 minutes') AS changed
+    FROM account_updates WHERE update_id_raw = ${updateId} LIMIT 1
+  `) as { hidden: boolean; changed: boolean }[];
+  if (!rows[0] || rows[0].hidden) return "gone";
+  if (rows[0].changed) return "changed";
+  await sql.query(`UPDATE account_updates SET hidden_at = now(), hidden_by = $2 WHERE update_id_raw = $1 AND hidden_at IS NULL`, [updateId, by.slice(0, 120)]);
+  return "hidden";
 }

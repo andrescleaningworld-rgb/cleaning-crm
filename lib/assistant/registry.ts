@@ -2,10 +2,11 @@
 // Muse voice (/api/muse/actions), and later the Claude connector and Ask
 // Muse, all call these and nothing else. Server only.
 //
-// Step 1 (Dec 2026): the read actions only, which are exactly Ask Muse's
-// lookups (lib/pg/ask-muse.ts runLookup: same permissions, money owner only).
-// Write and send actions are added in later steps with addAction(); each one
-// is a prepare (checks, read-back sentence) + commit (done after "yes") + undo.
+// Step 1 (Dec 2026): the read actions, which are exactly Ask Muse's lookups
+// (lib/pg/ask-muse.ts runLookup: same permissions, money owner only).
+// Step 2: the first write actions (lib/assistant/writes.ts): log_visit,
+// add_cw_now_task, pin, pin_done, add_account_update. Each one is a prepare
+// (checks, read-back sentence) + commit (done after "yes") + undo.
 //
 // Never offered, whatever an assistant asks: money, deletes, status changes
 // of existing records (except undoing the assistant's own action), messages
@@ -14,6 +15,7 @@
 import { z } from "zod";
 import { LOOKUPS, lookupList, runLookup, type Lookup, type LookupName, type Role } from "@/lib/pg/ask-muse";
 import type { Language } from "@/lib/assistant/speak";
+import { WRITE_ACTIONS, WriteInput } from "@/lib/assistant/writes";
 
 export type ActionKind = "read" | "write" | "send";
 
@@ -27,6 +29,8 @@ export type Actor = {
   language: Language;
   /** How the Activity Log names it when not the assistant's own label, e.g. "Muse (drive)" (saved as muse-voice). */
   via?: string;
+  /** Where links in texts point (the request's origin). */
+  origin?: string;
 };
 
 /** What prepare found: the read-back sentence, and what commit needs (saved with the pending action). */
@@ -88,6 +92,14 @@ for (const name of LOOKUPS) {
     read: (input, actor) => runLookup({ ...(input as Omit<Lookup, "tool">), tool: name }, { role: actor.role, name: actor.name, staffId: actor.staffId }),
   });
 }
+
+for (const action of WRITE_ACTIONS) actions.set(action.name, action);
+
+/** The write actions' names (Drive mode offers these besides the lookups). */
+export const WRITE_NAMES = WRITE_ACTIONS.map((action) => action.name);
+
+/** Every field any action takes: lookups and writes (Drive mode's one schema). */
+export const AnyInput = LookupInput.extend(WriteInput.shape);
 
 /** Later steps add their write / send actions here. */
 export function addAction(action: AssistantAction): void {
