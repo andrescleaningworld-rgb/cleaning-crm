@@ -42,6 +42,24 @@ import { SayError } from "@/lib/assistant/say-error";
 import type { Actor, Draft, WriteAction } from "@/lib/assistant/registry";
 import type { Language } from "@/lib/assistant/speak";
 
+/** true / false, also when the AI sends it as words ("true", "no", "sí"). */
+const flag = z.preprocess((value) => {
+  if (typeof value === "boolean") return value;
+  const word = String(value ?? "").trim().toLowerCase();
+  if (["true", "yes", "si", "sí", "1"].includes(word)) return true;
+  if (["false", "no", "0"].includes(word)) return false;
+  return undefined;
+}, z.boolean().optional());
+
+/** A dollar amount, also when sent as text ("$200", "1,200.50"). Not a number: left out. */
+const amount = z.preprocess((value) => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  const text = String(value ?? "").replace(/[$,\s]/g, "");
+  if (!text) return undefined;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : undefined;
+}, z.number().optional());
+
 /** Every write takes the same fields (each uses the ones it needs). */
 export const WriteInput = z
   .object({
@@ -53,25 +71,41 @@ export const WriteInput = z
     dueDate: z.string().max(10),
     square: z.string().max(80),
     paper: z.string().max(200),
+    // add_complaint (lib/assistant/writes-office.ts)
+    priority: z.string().max(20),
+    notify: flag,
+    // add_extra_job
+    price: amount,
+    noCharge: flag,
+    inHouse: flag,
+    sub: z.string().max(120),
+    subPay: amount,
+    soldBy: z.string().max(80),
+    source: z.string().max(20),
+    crew: z.string().max(200),
+    // edit_account
+    field: z.string().max(40),
+    value: z.string().max(1000),
+    mode: z.string().max(20),
   })
   .partial();
 
-const clean = (value: unknown, max = 1000) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+export const clean = (value: unknown, max = 1000) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const es = (actor: Actor) => actor.language === "es";
-const pick = (actor: Actor, en: string, spanish: string) => (es(actor) ? spanish : en);
-const quote = (text: string) => `"${clean(text, 300).replace(/[.!?]+$/, "")}"`;
-const by = (actor: Actor) => actor.name;
-const undoneBy = (actor: Actor) => `Undone by voice (${actor.name})`;
-const UNDO_HINT = { en: "Say undo that to take it back.", es: "Di deshaz eso para quitarlo." } as const;
+export const pick = (actor: Actor, en: string, spanish: string) => (es(actor) ? spanish : en);
+export const quote = (text: string) => `"${clean(text, 300).replace(/[.!?]+$/, "")}"`;
+export const by = (actor: Actor) => actor.name;
+export const undoneBy = (actor: Actor) => `Undone by voice (${actor.name})`;
+export const UNDO_HINT = { en: "Say undo that to take it back.", es: "Di deshaz eso para quitarlo." } as const;
 
 /* ---------- days ---------- */
 
-const todayNY = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`));
+export const todayNY = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+export const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`));
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /** "today", "tomorrow", "Friday, December 11" (or in Spanish). */
-function dayWords(day: string, language: Language): string {
+export function dayWords(day: string, language: Language): string {
   const today = todayNY();
   if (day === today) return language === "es" ? "hoy" : "today";
   if (day === addDays(today, 1)) return language === "es" ? "mañana" : "tomorrow";
@@ -80,13 +114,13 @@ function dayWords(day: string, language: Language): string {
 }
 
 /** "A, B or C" / "A, B o C". */
-function orList(items: string[], language: Language): string {
+export function orList(items: string[], language: Language): string {
   if (items.length <= 1) return items[0] ?? "";
   return `${items.slice(0, -1).join(", ")} ${language === "es" ? "o" : "or"} ${items[items.length - 1]}`;
 }
 
 /** Runs after the answer when inside a request (Vercel keeps it alive); right away otherwise (scripts). */
-async function later(job: () => Promise<void>): Promise<void> {
+export async function later(job: () => Promise<void>): Promise<void> {
   try {
     after(job);
   } catch {
@@ -95,7 +129,7 @@ async function later(job: () => Promise<void>): Promise<void> {
 }
 
 /** Where links in texts point: the request's own origin, else the production site. */
-function originOf(actor: Actor): string {
+export function originOf(actor: Actor): string {
   if (actor.origin) return actor.origin;
   const production = clean(process.env.VERCEL_PROJECT_PRODUCTION_URL);
   return production ? `https://${production}` : "http://localhost:3000";
@@ -103,7 +137,7 @@ function originOf(actor: Actor): string {
 
 /* ---------- one account by name ---------- */
 
-type FoundAccount = { id: string; name: string; city: string; subId: string };
+export type FoundAccount = { id: string; name: string; city: string; subId: string };
 type Found = { ok: true; account: FoundAccount } | { ok: false; say: string };
 
 /** One account, by its ID or by name. More than one match: asks which one (never guesses). */
@@ -118,7 +152,8 @@ export async function findAccount(input: { accountId?: string; account?: string 
     const rows = (await sql.query(`SELECT ${columns} FROM accounts a WHERE a.id = $1 AND ${live} LIMIT 1`, [id])) as Row[];
     if (rows[0]) return { ok: true, account: shape(rows[0]) };
   }
-  const name = clean(input.account, 120);
+  // An AI sometimes puts the account's name where its id goes: when no account has that id, try it as the name.
+  const name = clean(input.account, 120) || id;
   if (!name) return { ok: false, say: pick(actor, "Which account?", "¿Qué cuenta?") };
   const exact = (await sql.query(`SELECT ${columns} FROM accounts a WHERE lower(btrim(a.account_name)) = lower($1) AND ${live} ORDER BY active DESC, a.account_name LIMIT 6`, [name])) as Row[];
   const like = (part: string) => `%${part.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -139,7 +174,7 @@ export async function findAccount(input: { accountId?: string; account?: string 
   return { ok: false, say: pick(actor, `${rows.length} accounts match ${name}: ${orList(labels, "en")}. Which one?`, `${rows.length} cuentas coinciden con ${name}: ${orList(spanishLabels, "es")}. ¿Cuál?`) };
 }
 
-const nope = (say: string): Draft => ({ ok: false, say });
+export const nope = (say: string): Draft => ({ ok: false, say });
 
 /* ---------- log_visit ---------- */
 

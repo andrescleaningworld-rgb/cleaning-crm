@@ -1,21 +1,26 @@
 // The one set of assistant actions (docs/voice-actions-plan.md, section 2).
-// Muse voice (/api/muse/actions), and later the Claude connector and Ask
-// Muse, all call these and nothing else. Server only.
+// Muse voice (/api/muse/actions), Drive mode, Ask Muse (the chat), and later
+// the Claude connector, all call these and nothing else. Server only.
 //
 // Step 1 (Dec 2026): the read actions, which are exactly Ask Muse's lookups
 // (lib/pg/ask-muse.ts runLookup: same permissions, money owner only).
 // Step 2: the first write actions (lib/assistant/writes.ts): log_visit,
 // add_cw_now_task, pin, pin_done, add_account_update. Each one is a prepare
 // (checks, read-back sentence) + commit (done after "yes") + undo.
+// Step 3 (Dec 9 2026, lib/assistant/writes-office.ts): add_complaint,
+// add_extra_job (with its Sale; the read-back says every amount), and
+// edit_account (contact name, phone, email, alarm code, access notes only).
 //
-// Never offered, whatever an assistant asks: money, deletes, status changes
-// of existing records (except undoing the assistant's own action), messages
-// to customers, settings, logins.
+// Never offered, whatever an assistant asks: deletes, prices / sub pay /
+// status / sub of an account, status changes of existing records (except
+// undoing the assistant's own action), messages to customers, settings,
+// logins.
 
 import { z } from "zod";
 import { LOOKUPS, lookupList, runLookup, type Lookup, type LookupName, type Role } from "@/lib/pg/ask-muse";
 import type { Language } from "@/lib/assistant/speak";
 import { WRITE_ACTIONS, WriteInput } from "@/lib/assistant/writes";
+import { OFFICE_WRITE_ACTIONS } from "@/lib/assistant/writes-office";
 
 export type ActionKind = "read" | "write" | "send";
 
@@ -93,10 +98,10 @@ for (const name of LOOKUPS) {
   });
 }
 
-for (const action of WRITE_ACTIONS) actions.set(action.name, action);
+for (const action of [...WRITE_ACTIONS, ...OFFICE_WRITE_ACTIONS]) actions.set(action.name, action);
 
-/** The write actions' names (Drive mode offers these besides the lookups). */
-export const WRITE_NAMES = WRITE_ACTIONS.map((action) => action.name);
+/** The write actions' names (Drive mode and Ask Muse offer these besides the lookups). */
+export const WRITE_NAMES = [...WRITE_ACTIONS, ...OFFICE_WRITE_ACTIONS].map((action) => action.name);
 
 /** Every field any action takes: lookups and writes (Drive mode's one schema). */
 export const AnyInput = LookupInput.extend(WriteInput.shape);

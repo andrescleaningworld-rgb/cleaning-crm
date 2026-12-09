@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
     const language = /^s*(s[ií]|dale|hazlo|claro|deshaz|deshazlo|anula|cancela)/i.test(text) ? "es" : short && before ? before : languageOf(text);
     if (!museOn()) return NextResponse.json({ success: false, say: language === "es" ? "Muse no está listo aquí." : "Muse is not set up here.", language }, { status: 503, ...noStore });
 
-    const who = await actorFor(identity.accountId, "muse-voice", language);
+    const who = await actorFor(identity.accountId, "muse-voice", language, { ownerAlwaysOn: true });
     if ("refuse" in who) return NextResponse.json({ success: false, say: who.refuse.say, language }, { status: who.refuse.status, ...noStore });
     const actor = { ...who.actor, via: "Muse (drive)", origin: new URL(request.url).origin };
 

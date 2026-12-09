@@ -383,7 +383,10 @@ questions, problems). Staff change the status; customers see it.
   account snapshot, complaints, not visited, extra jobs, CW Now to-dos and
   status, Pin Board, visits, supply orders, sub schedules, who's free, sub
   info, new accounts, check-ins, portal requests, At risk, and sales totals
-  (owner only). Actions only after the person taps Yes.
+  (owner only). It also saves things, the same eight actions as Drive mode
+  (visit, CW Now to-do, pin, pin done, account note, complaint, extra job,
+  account contact details), each after a "Do you want me to save this?"
+  card and Yes, as the logged-in person; see `docs/muse-guide.md` 2.7.
 - **Account Summary** button on the account page.
 - **Recorder:** record or upload audio → transcript + notes (summary, action
   items) → pin an action item or make a CW Now task. Audio is kept only if

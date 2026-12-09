@@ -4,28 +4,30 @@
 // something on the page you're on, or about our data. Server:
 // app/api/ask-muse (read only; answers how-to questions from Help only).
 //
-// Muse never does anything by itself. An action comes as a card with what
-// will happen and Yes / No:
-//   - Open a page          -> goes there
-//   - Add a note           -> app/api/ask-muse/act (no email)
-//   - Pin Board paper      -> the normal pin (app/api/board): texts that square's manager, the card says so
-//   - CW Now to-do         -> opens the filled-in CW Now form; you send it there
+// Muse never does anything by itself. An action comes as a card:
+//   - Open a page   -> goes there
+//   - Save          -> "Do you want me to save this?" with the CRM's own
+//                      read-back (what is saved, who gets a text). Yes saves it
+//                      (app/api/ask-muse/act, the same assistant actions as
+//                      voice, as you), No drops it; then Undo when it can be.
+//   - Stop          -> why Muse can't do it (which account? turned off? not possible here)
 // On iPhone, the keyboard's 🎤 dictation works in the box.
 // The chat stays while the tab is open (sessionStorage), never saved anywhere else.
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { BigButton, Sheet } from "@/app/ui";
-import { CwNowAddSheet } from "@/app/board/cw-now-task";
 import type { PickedAccount } from "./AccountPickerField";
 import SpeakButton from "./speak-button";
 import { looksSpanish, readAloudOn, speak, stopSpeaking, unlockSpeech } from "./muse-voice";
 
 type Proposal =
   | { type: "open"; href: string; label: string }
-  | { type: "note"; account: PickedAccount; text: string; label: string }
-  | { type: "pin"; account: PickedAccount | null; text: string; square: string; squares: { id: string; name: string; texts: boolean }[]; label: string }
-  | { type: "cwnow"; account: PickedAccount; text: string; label: string };
+  | { type: "save"; say: string; actionId: string; expiresAt: string }
+  | { type: "stop"; say: string };
+
+/** Cards from before Dec 9 2026 (kept in this tab's chat) had other types: shown as text only. */
+const KNOWN = new Set(["open", "save", "stop"]);
 
 type Message =
   | { who: "me"; text: string }
@@ -34,8 +36,10 @@ type Message =
       text: string;
       help: { id: string; title: string }[];
       action: Proposal | null;
-      actionState?: "yes" | "no" | "busy" | "failed";
+      actionState?: "yes" | "no" | "busy" | "failed" | "undone";
       note?: string;
+      /** Saved, and that action can be undone. */
+      canUndo?: boolean;
       /** For the 🔊 voice: the reply's language and its own id. */
       language?: "en" | "es";
       sid?: string;
@@ -58,14 +62,6 @@ function Words({ text }: { text: string }) {
   );
 }
 
-/** Who the pin texts, the same rule as a normal pin: the square's manager, unless it's your own square or they have no phone. */
-function pinTextLine(pin: Extract<Proposal, { type: "pin" }>): string {
-  if (!pin.square) return "It goes in the Office square. No text is sent.";
-  const square = pin.squares.find((s) => s.id === pin.square);
-  if (!square) return "";
-  return square.texts ? `This will text ${square.name}.` : `No text is sent (your own square, or ${square.name} has no phone on file).`;
-}
-
 function readKept(): Message[] {
   try {
     const kept = JSON.parse(window.sessionStorage.getItem(KEY) ?? "[]") as Message[];
@@ -82,7 +78,6 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [cwNow, setCwNow] = useState<{ account: PickedAccount; text: string; index: number } | null>(null);
   const end = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => setMessages(readKept()), []);
@@ -130,8 +125,11 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
       const reply = data.reply;
       const language = data.language === "es" ? "es" : "en";
       const sid = `ask-${Date.now()}`;
-      setMessages((current) => [...current, { who: "muse", text: reply, help: data.help ?? [], action: data.action ?? null, language, sid }]);
-      if (await readAloudOn()) void speak(reply, language, sid);
+      const action = data.action && KNOWN.has(data.action.type) ? data.action : null;
+      setMessages((current) => [...current, { who: "muse", text: reply, help: data.help ?? [], action, language, sid }]);
+      // Read aloud: the reply, then the card's read-back and the question, so it can be confirmed by ear.
+      const card = action?.type === "save" ? ` ${action.say} ${language === "es" ? "¿Quieres que lo guarde?" : "Do you want me to save this?"}` : action?.type === "stop" ? ` ${action.say}` : "";
+      if (await readAloudOn()) void speak(`${reply}${card}`, language, sid);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Muse did not answer. Check the signal and try again.");
       setQuestion(text);
@@ -141,49 +139,37 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
     }
   }
 
-  /** Yes on a card. */
-  async function yes(index: number, action: Proposal) {
+  /** A button on a save card: Yes (confirm), No (cancel) or Undo. Every answer is shown as it comes. */
+  async function act(index: number, action: Proposal, op: "confirm" | "cancel" | "undo", language: "en" | "es") {
     if (action.type === "open") {
       update(index, { actionState: "yes" });
       onClose();
       router.push(action.href);
       return;
     }
-    if (action.type === "cwnow") {
-      setCwNow({ account: action.account, text: action.text, index });
-      return;
-    }
+    if (action.type !== "save") return;
     update(index, { actionState: "busy" });
     try {
-      // A pin is the normal Pin Board pin (app/api/board): it texts the square's manager like any pin. A note goes to app/api/ask-muse/act (no email).
-      const response =
-        action.type === "pin"
-          ? await fetch("/api/board", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "pin", text: action.text, square: action.square, box: action.square ? "" : "office", accountId: action.account?.id ?? "", accountName: action.account?.name ?? "", notes: "From Ask Muse" }),
-            })
-          : await fetch("/api/ask-muse/act", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ type: "note", accountId: action.account.id, text: action.text }),
-            });
-      const data = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string };
-      if (!data.success) throw new Error(data.error || "That did not save.");
-      update(index, { actionState: "yes", note: action.type === "note" ? "Note added ✓" : "Pinned ✓" });
-    } catch (err) {
-      update(index, { actionState: "failed", note: err instanceof Error ? err.message : "That did not save." });
+      const response = await fetch("/api/ask-muse/act", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op, actionId: action.actionId, language }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { success?: boolean; say?: string; canUndo?: boolean };
+      const say = data.say || (data.success ? "Done." : "That didn't work, nothing was saved. Try again, or do it on the page.");
+      if (op === "cancel") update(index, { actionState: "no", note: say });
+      else if (op === "undo") update(index, data.success ? { actionState: "undone", note: say, canUndo: false } : { actionState: "yes", note: say, canUndo: false });
+      else update(index, data.success ? { actionState: "yes", note: say, canUndo: data.canUndo === true } : { actionState: "failed", note: say });
+      if (await readAloudOn()) void speak(say, language, `act-${Date.now()}`);
+    } catch {
+      update(index, { actionState: op === "confirm" ? "failed" : "yes", note: "No signal: I couldn't reach the CRM. Nothing changed. Try again." });
     }
-  }
-
-  function setSquare(index: number, square: string) {
-    setMessages((current) => current.map((m, i) => (i === index && m.who === "muse" && m.action?.type === "pin" ? { ...m, action: { ...m.action, square } } : m)));
   }
 
   return (
     <>
       <Sheet
-        open={open && cwNow === null}
+        open={open}
         title="Ask Muse"
         text={account ? `How to do things here, or about our data. Account: ${account.name}.` : "How to do things here, or about our data."}
         onClose={onClose}
@@ -191,7 +177,7 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
         <div className="ask-muse">
           {messages.length === 0 ? (
             <p className="ui-muted">
-              Try: &ldquo;How do I add an extra job?&rdquo; · &ldquo;Which of my accounts weren&apos;t visited in 30 days?&rdquo; · &ldquo;Pin a reminder to call this customer.&rdquo;
+              Try: &ldquo;How do I add an extra job?&rdquo; · &ldquo;Which of my accounts weren&apos;t visited in 30 days?&rdquo; · &ldquo;Add a complaint here: trash not taken out.&rdquo;
             </p>
           ) : null}
           <div className="ask-muse-log" aria-live="polite">
@@ -217,34 +203,36 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
                       ))}
                     </p>
                   ) : null}
-                  {message.action ? (
+                  {message.action && KNOWN.has(message.action.type) ? (
                     <div className="ask-muse-card" role="group" aria-label="Muse suggests">
-                      <p className="ui-strong">{message.action.label}</p>
-                      {"text" in message.action ? <p className="ask-muse-quote">&ldquo;{message.action.text}&rdquo;</p> : null}
-                      {message.action.type === "pin" && !message.actionState ? (
-                        <label className="ui-field">
-                          <span className="ui-label">Whose square</span>
-                          <select className="ui-input" value={message.action.square} onChange={(event) => setSquare(index, event.target.value)}>
-                            <option value="">Office</option>
-                            {message.action.squares.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                      {message.action.type === "open" ? <p className="ui-strong">{message.action.label}</p> : null}
+                      {message.action.type === "save" ? (
+                        <>
+                          <p className="ui-strong">Do you want me to save this?</p>
+                          <p className="ask-muse-quote">{message.action.say}</p>
+                        </>
                       ) : null}
-                      {message.action.type === "pin" ? <p className="ui-strong">{pinTextLine(message.action)}</p> : null}
-                      {message.note ? <p role="status">{message.note}</p> : null}
-                      {!message.actionState || message.actionState === "failed" || message.actionState === "busy" ? (
+                      {message.action.type === "stop" ? <p role="status">{message.action.say}</p> : null}
+                      {message.note ? <p role={message.actionState === "failed" ? "alert" : "status"} className={message.actionState === "yes" || message.actionState === "undone" ? "ui-strong" : undefined}>{message.note}</p> : null}
+                      {message.action.type !== "stop" && (!message.actionState || message.actionState === "failed" || message.actionState === "busy") ? (
                         <div className="ui-actions-row">
-                          <BigButton busy={message.actionState === "busy"} busyLabel="Saving…" disabled={message.actionState === "busy"} onClick={() => void yes(index, message.action!)}>
-                            Yes
+                          <BigButton
+                            busy={message.actionState === "busy"}
+                            busyLabel="Saving…"
+                            disabled={message.actionState === "busy"}
+                            onClick={() => void act(index, message.action!, "confirm", message.language ?? "en")}
+                          >
+                            {message.action.type === "save" ? "Yes, save it" : "Yes"}
                           </BigButton>
-                          <BigButton kind="second" disabled={message.actionState === "busy"} onClick={() => update(index, { actionState: "no", note: "Not done." })}>
+                          <BigButton kind="second" disabled={message.actionState === "busy"} onClick={() => (message.action!.type === "save" ? void act(index, message.action!, "cancel", message.language ?? "en") : update(index, { actionState: "no", note: "Not done." }))}>
                             No
                           </BigButton>
                         </div>
+                      ) : null}
+                      {message.action.type === "save" && message.actionState === "yes" && message.canUndo ? (
+                        <BigButton kind="quiet" onClick={() => void act(index, message.action!, "undo", message.language ?? "en")}>
+                          Undo
+                        </BigButton>
                       ) : null}
                     </div>
                   ) : null}
@@ -286,21 +274,10 @@ export default function AskMuseSheet({ open, onClose, account }: { open: boolean
               Clear the chat
             </BigButton>
           ) : null}
-          <p className="ui-muted">Muse is AI: check before acting. It answers how-to questions only from Help, and does nothing until you tap Yes.</p>
+          <p className="ui-muted">Muse is AI: check before acting. It answers how-to questions only from Help, and saves nothing until you tap Yes. Everything it saves is in the Activity Log.</p>
         </div>
       </Sheet>
 
-      {/* The filled-in CW Now form: it sends only when "Send to team" is tapped there. */}
-      <CwNowAddSheet
-        open={cwNow !== null}
-        onClose={() => setCwNow(null)}
-        onAdded={() => {
-          if (cwNow) update(cwNow.index, { actionState: "yes", note: "Sent to CW Now ✓" });
-          setCwNow(null);
-        }}
-        presetAccount={cwNow?.account ?? null}
-        presetTask={cwNow?.text ?? ""}
-      />
     </>
   );
 }

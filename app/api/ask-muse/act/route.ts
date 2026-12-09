@@ -1,41 +1,51 @@
-// Ask Muse: what happens after the person taps Yes on Muse's suggestion.
-// Staff login. Only one thing:
-//   { type: "note", accountId, text }   a note in the account's Updates; NO email (notifyEmail empty)
-// Never a delete, a money change, a status change, a text or an email.
-// (A pin goes through the normal Pin Board pin, app/api/board, after Yes;
-// "open a page" and the CW Now form happen in the browser.)
+// Ask Muse: what happens after the person taps a button on Muse's card. Staff
+// login. The card is a read-back made by app/api/ask-muse through the shared
+// assistant actions (lib/assistant/core.ts), so this only says yes, no or
+// undo to it, as the same person:
+//   { op: "confirm", actionId }   Yes: saved now, once, before it expires (5 minutes)
+//   { op: "cancel",  actionId }   No: dropped, never saved
+//   { op: "undo",    actionId }   Undo: put back, within 24 hours (when that action can be)
+// Each answer has `say`: what was done, or why not. The Activity Log has it
+// as "Ask Muse for <person>". Never a delete.
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminIdentity } from "@/lib/adminSession";
-import { addAccountUpdate } from "@/lib/pg/account-updates";
-import { accountForAction } from "@/lib/pg/ask-muse";
+import { actorFor, cancelPending, confirm, undo } from "@/lib/assistant/core";
+import { UNDO_HINT } from "@/lib/assistant/writes";
 
-const clean = (value: unknown, max = 1000) => String(value ?? "").trim().slice(0, max);
-const refuse = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status });
+const clean = (value: unknown, max = 60) => String(value ?? "").trim().slice(0, max);
+const noStore = { headers: { "Cache-Control": "no-store" } };
+
+/** "Say undo that to take it back." is for voice; the chat has an Undo button. */
+const forTheChat = (say: string) => say.replace(UNDO_HINT.en, "").replace(UNDO_HINT.es, "").trim();
 
 export async function POST(request: NextRequest) {
   try {
     const identity = await getAdminIdentity(request);
-    if (!identity?.role) return refuse("Log in first.", 401);
-    const by = clean(identity.name, 80) || "Staff";
+    if (!identity?.accountId) return NextResponse.json({ success: false, say: "Log in first. Nothing was saved." }, { status: 401, ...noStore });
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    if (clean(body.type, 10) !== "note") return refuse("Muse can only add a note here.");
-    const text = clean(body.text);
-    if (!text) return refuse("There are no words to save.");
-    const account = await accountForAction(clean(body.accountId, 80));
-    if (!account) return refuse("Pick the account first.", 404);
-    const saved = await addAccountUpdate({
-      date: new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }),
-      accountName: account.name,
-      accountId: account.id,
-      updateType: "Note",
-      manager: by,
-      notes: text,
-      // Empty: no notice email (lib/pg/account-updates.ts emails only real addresses typed here).
-      notifyEmail: "",
-    });
-    return NextResponse.json({ success: true, id: saved.id });
+    const language = body.language === "es" ? "es" : "en";
+    const who = await actorFor(identity.accountId, "ask-muse", language, { ownerAlwaysOn: true });
+    if ("refuse" in who) return NextResponse.json({ success: false, say: who.refuse.say }, { status: who.refuse.status, ...noStore });
+    const actor = { ...who.actor, origin: new URL(request.url).origin };
+    const op = clean(body.op, 10);
+    const actionId = clean(body.actionId);
+    if (!actionId) return NextResponse.json({ success: false, say: "Which one? Ask Muse again." }, { status: 400, ...noStore });
+
+    if (op === "confirm") {
+      const done = await confirm(actor, actionId);
+      return NextResponse.json({ success: done.ok, say: forTheChat(done.say), canUndo: done.ok && done.say.includes(language === "es" ? UNDO_HINT.es : UNDO_HINT.en) }, { status: done.status, ...noStore });
+    }
+    if (op === "cancel") {
+      await cancelPending(actor, actionId);
+      return NextResponse.json({ success: true, say: language === "es" ? "No se guardó." : "Not saved." }, noStore);
+    }
+    if (op === "undo") {
+      const undone = await undo(actor, actionId);
+      return NextResponse.json({ success: undone.ok, say: undone.say }, { status: undone.status, ...noStore });
+    }
+    return NextResponse.json({ success: false, say: "Muse can't do that here." }, { status: 400, ...noStore });
   } catch (error) {
     console.error("[ask-muse act]", error instanceof Error ? error.message : error);
-    return refuse("That did not save. Try again.", 500);
+    return NextResponse.json({ success: false, say: "That didn't work, nothing was saved. Try again, or do it on the page." }, { status: 500, ...noStore });
   }
 }

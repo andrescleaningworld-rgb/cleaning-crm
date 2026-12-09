@@ -383,7 +383,17 @@ questions, problems). Staff change the status; customers see it.
   account snapshot, complaints, not visited, extra jobs, CW Now to-dos and
   status, Pin Board, visits, supply orders, sub schedules, who's free, sub
   info, new accounts, check-ins, portal requests, At risk, and sales totals
-  (owner only). Actions only after the person taps Yes.
+  (owner only).
+  - **Ask Muse can also save things**, the same eight actions as Drive mode
+    (listed below), as the person who is logged in. Muse shows a card
+    **"Do you want me to save this?"** with exactly what will be saved and
+    who gets a text. **Yes, save it** saves it; **No** drops it. Then the card
+    says what was done, or why it didn't work. **Undo** puts it back when that
+    action can be undone. With **Read replies aloud** on, the card is read out
+    too.
+  - It can also open a page.
+  - Same on/off as voice: **Settings → Assistants**. The owner is always on.
+    Every save is in the Activity Log as "Ask Muse for <person>".
 - **Account Summary** button on the account page.
 - **Recorder:** record or upload audio → transcript + notes (summary, action
   items) → pin an action item or make a CW Now task. Audio is kept only if
@@ -398,7 +408,8 @@ questions, problems). Staff change the status; customers see it.
   phone stops the mic when it locks or another app opens).
   - **Questions:** the same lookups as Ask Muse, answered in one to three
     short sentences, in English or Spanish.
-  - **Five things it can do** (voice actions, step 2):
+  - **Eight things it can do** (the same in Ask Muse and the outside Muse
+    voice agent):
     - **Log a visit**: account, what you saw, visit type and date (today if
       not said). Saved like the Visits form, with you as the manager.
     - **CW Now to-do**: account, what needs doing, due date if said. Goes to
@@ -410,6 +421,24 @@ questions, problems). Staff change the status; customers see it.
     - **Mark a paper done**: by the account or words on it. Extra jobs and
       CW Now to-dos are finished on their own page.
     - **Note in an account's Updates**: never an email.
+    - **Complaint**: account, the problem, priority (Medium if not said).
+      Saved like the New complaint form, assigned to the account's manager;
+      the office gets the usual email. **Muse always asks before texting:**
+      the read-back says "This sends <sub> a text and an email". Say yes to
+      save and send, or **"no text"** to save it without telling the sub (use
+      **Notify sub** on the complaint later). Can't be undone by voice: close
+      it on the complaint page.
+    - **Extra job**: account, what the job is, the customer price (or **"no
+      charge"**), the sub (the account's own sub if not said) with the sub
+      pay, or **in-house** (our own crew), date (today if not said), who sold
+      it (you if not said), how it came in (call if not said). It makes the
+      Sale and the 10% one-time commission and emails the office, like the
+      Extra Jobs form. The read-back says every amount. Undo cancels the job
+      and its Sale (never deletes) while it is still on Set up.
+    - **Account details**: ONLY contact name, phone, email, alarm code, or
+      access notes (a gate code is added to the access notes). The read-back
+      says the old and the new value. Never the price, sub pay, status or
+      sub. Undo puts the old value back if nobody changed it since.
   - **Read-back and yes:** before anything is saved, Muse reads it back
     (the account and what will happen). Only **"yes / sí / dale / hazlo"**
     does it, within 5 minutes; anything else drops it. If an account name
@@ -419,11 +448,13 @@ questions, problems). Staff change the status; customers see it.
     paper comes down, the done paper is pinned back, the note is hidden
     (needs database update 114; until then a voice note can't be undone).
     If someone changed it since, Muse says to undo it on the page.
-  - Anything else (prices, deletes, statuses, customer messages): "I can't
-    do that by voice yet."
-  - The owner turns each person on or off in **Settings → Assistants**. Every
-    action is in the Activity Log as "Muse (drive) for <person>". Hourly
-    limits per person: 30 saves, 10 that text someone.
+  - Anything else (deletes, an account's price / sub pay / status / sub,
+    statuses, customer messages): "I can't do that by voice yet."
+  - The owner turns each person on or off in **Settings → Assistants** (the
+    owner is always on in Drive mode and Ask Muse). Every action is in the
+    Activity Log as "Muse (drive) for <person>". Hourly limits per person:
+    30 saves, 10 that text someone (complaints and CW Now to-dos count
+    here).
 - **Make checklist with AI** in CW Now (from an estimate).
 
 ### 2.8 Automatic jobs (Vercel crons, `vercel.json`)

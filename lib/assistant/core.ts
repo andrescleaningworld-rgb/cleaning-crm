@@ -134,13 +134,20 @@ export async function personOf(managerAccountId: string): Promise<{ staffId: str
 
 type ActorOrRefusal = { actor: Actor } | { refuse: Answer };
 
-/** For a logged-in person (Ask Muse, the Claude connector): their own login id. Refused when they are switched off. */
-export async function actorFor(managerAccountId: string, assistant: AssistantName, language: Language): Promise<ActorOrRefusal> {
+/**
+ * For a logged-in person (Ask Muse, Drive mode, the Claude connector): their own login id. Refused when they are switched off.
+ * ownerAlwaysOn: the owner is never refused when logged in (owner's rule, Dec 9 2026). Not for a voice key: the
+ * owner's own key can still be paused with Turn off.
+ */
+export async function actorFor(managerAccountId: string, assistant: AssistantName, language: Language, options: { ownerAlwaysOn?: boolean } = {}): Promise<ActorOrRefusal> {
   if (!(await ready())) return { refuse: answer(false, 409, phrase(language, "notReady")) };
-  const rows = (await getSql()`SELECT enabled FROM assistant_access WHERE manager_account_id = ${managerAccountId} LIMIT 1`) as { enabled: boolean }[];
-  if (rows[0]?.enabled !== true) return { refuse: answer(false, 403, phrase(language, "off")) };
-  const person = await personOf(managerAccountId);
+  const [rows, person] = await Promise.all([
+    getSql()`SELECT enabled FROM assistant_access WHERE manager_account_id = ${managerAccountId} LIMIT 1` as unknown as Promise<{ enabled: boolean }[]>,
+    personOf(managerAccountId),
+  ]);
   if (!person) return { refuse: answer(false, 403, phrase(language, "off")) };
+  const ownerOn = options.ownerAlwaysOn === true && person.role === "owner";
+  if (rows[0]?.enabled !== true && !ownerOn) return { refuse: answer(false, 403, phrase(language, "off")) };
   return { actor: { managerAccountId, staffId: person.staffId, name: person.name, role: person.role, assistant, language } };
 }
 

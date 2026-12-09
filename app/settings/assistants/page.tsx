@@ -154,6 +154,9 @@ export default function AssistantsPage() {
                       {!person.hasLogin ? "No CRM login yet: they set a password on the login page first." : person.enabled ? "On" : "Off"}
                       {person.hasKey ? ` · voice key …${person.keyHint}${person.keyUsedAt ? `, used ${formatCrewDateTime(person.keyUsedAt)}` : ""}` : ""}
                     </p>
+                    {person.role === "owner" && person.hasLogin ? (
+                      <p className="ui-muted">The owner is always on in Ask Muse and Drive mode. This switch pauses only the owner&apos;s voice key.</p>
+                    ) : null}
                     {person.hasLogin ? (
                       <div className="ui-actions-row">
                         <BigButton
