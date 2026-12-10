@@ -6,11 +6,15 @@
 // Each file runs in one transaction together with its schema_migrations row,
 // so a file is either fully applied or not at all. Files are never edited
 // after applying: a changed checksum stops the run.
+//
+// When at least one file was applied, db/readonly-grants.sql runs last (the
+// Personal Assistant's read-only logins; it does nothing where they don't exist).
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { REPO_ROOT } from "./lib/env.mjs";
 import { getSql } from "./lib/pg.mjs";
+import { applyReadonlyGrants } from "./lib/readonly-grants.mjs";
 
 const MIGRATIONS_DIR = path.join(REPO_ROOT, "db", "migrations");
 const statusOnly = process.argv.includes("--status");
@@ -54,6 +58,7 @@ const files = fs.existsSync(MIGRATIONS_DIR)
   : [];
 
 let failed = false;
+let appliedNow = 0;
 for (const filename of files) {
   const text = fs.readFileSync(path.join(MIGRATIONS_DIR, filename), "utf8").replace(/\r\n/g, "\n");
   const checksum = crypto.createHash("sha256").update(text).digest("hex");
@@ -79,7 +84,11 @@ for (const filename of files) {
     sql`INSERT INTO schema_migrations (filename, checksum) VALUES (${filename}, ${checksum})`,
   ]);
   console.log(`APPLIED  ${filename} (${statements.length} statements)`);
+  appliedNow++;
 }
+
+// New tables / columns: the read-only logins may read them too.
+if (appliedNow > 0 && !(await applyReadonlyGrants(sql))) failed = true;
 
 // Not process.exit(): on Windows it can abort while fetch sockets are closing.
 process.exitCode = failed ? 1 : 0;

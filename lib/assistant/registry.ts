@@ -11,6 +11,10 @@
 // add_extra_job (with its Sale; the read-back says every amount), and
 // edit_account (contact name, phone, email, alarm code, access notes only).
 //
+// Dec 10 2026 (lib/assistant/writes-claude.ts): Ask Claude only (claudeOnly, never
+// listed for Muse): update_complaint, close_complaint, cancel_cw_now_task,
+// edit_visit, mark_supply_order, text_person.
+//
 // Never offered, whatever an assistant asks: deletes, prices / sub pay /
 // status / sub of an account, status changes of existing records (except
 // undoing the assistant's own action), messages to customers, settings,
@@ -21,6 +25,7 @@ import { LOOKUPS, lookupList, runLookup, type Lookup, type LookupName, type Role
 import type { Language } from "@/lib/assistant/speak";
 import { WRITE_ACTIONS, WriteInput } from "@/lib/assistant/writes";
 import { OFFICE_WRITE_ACTIONS } from "@/lib/assistant/writes-office";
+import { CLAUDE_WRITE_ACTIONS } from "@/lib/assistant/writes-claude";
 
 export type ActionKind = "read" | "write" | "send";
 
@@ -44,7 +49,7 @@ export type Done = { resultType: string; resultId: string; say: string };
 export type UndoResult = { ok: boolean; say: string };
 export type DoneRecord = { id: string; action: string; draft: Record<string, unknown>; resultType: string; resultId: string; confirmedAt: string };
 
-type Base = { name: string; about: string; ownerOnly?: boolean; input: z.ZodType<Record<string, unknown>> };
+type Base = { name: string; about: string; ownerOnly?: boolean; /** Only Ask Claude may use it (Muse never lists or runs it). */ claudeOnly?: boolean; input: z.ZodType<Record<string, unknown>> };
 export type ReadAction = Base & { kind: "read"; read: (input: Record<string, unknown>, actor: Actor) => Promise<string> };
 export type WriteAction = Base & {
   kind: "write" | "send";
@@ -98,7 +103,7 @@ for (const name of LOOKUPS) {
   });
 }
 
-for (const action of [...WRITE_ACTIONS, ...OFFICE_WRITE_ACTIONS]) actions.set(action.name, action);
+for (const action of [...WRITE_ACTIONS, ...OFFICE_WRITE_ACTIONS, ...CLAUDE_WRITE_ACTIONS]) actions.set(action.name, action);
 
 /** The write actions' names (Drive mode and Ask Muse offer these besides the lookups). */
 export const WRITE_NAMES = [...WRITE_ACTIONS, ...OFFICE_WRITE_ACTIONS].map((action) => action.name);
@@ -115,7 +120,7 @@ export function getAction(name: string): AssistantAction | null {
   return actions.get(name) ?? null;
 }
 
-/** The actions this person may use (owner-only ones only for the owner). */
-export function actionsFor(role: Role): AssistantAction[] {
-  return [...actions.values()].filter((action) => !action.ownerOnly || role === "owner");
+/** The actions this person may use (owner-only ones only for the owner; Claude-only ones only for Ask Claude). */
+export function actionsFor(role: Role, assistant: Actor["assistant"] = "ask-muse"): AssistantAction[] {
+  return [...actions.values()].filter((action) => (!action.ownerOnly || role === "owner") && (!action.claudeOnly || assistant === "claude"));
 }

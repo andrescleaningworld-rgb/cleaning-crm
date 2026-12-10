@@ -77,6 +77,13 @@ export type MuseVoiceSetting = { enVoice: string; esVoice: string; speed: number
 /** Who has "Read replies aloud" on (manager_accounts ids). Each person sets only their own. */
 export type MuseReadAloudSetting = { on: string[] };
 
+/**
+ * Which AI the CRM's assistant buttons use (Settings -> Assistants, owner only).
+ * "claude" (the default since Dec 10 2026): Ask Claude, /claude. "muse": the
+ * old Muse chat and Drive mode, kept for rollback.
+ */
+export type AssistantEngineSetting = { engine: string };
+
 export type FeatureSettings = {
   subInsurancePortal: SubInsurancePortalSetting;
   atRisk: AtRiskSetting;
@@ -90,6 +97,7 @@ export type FeatureSettings = {
   emailBlast: EmailBlastSetting;
   museVoice: MuseVoiceSetting;
   museReadAloud: MuseReadAloudSetting;
+  assistantEngine: AssistantEngineSetting;
 };
 
 export type FeatureSettingKey = keyof FeatureSettings;
@@ -122,6 +130,7 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   museVoice: { enVoice: "", esVoice: "", speed: 100 },
   // Off by default for everyone.
   museReadAloud: { on: [] },
+  assistantEngine: { engine: "claude" },
 };
 
 export const FEATURE_SETTING_KEYS = Object.keys(DEFAULT_FEATURE_SETTINGS) as FeatureSettingKey[];

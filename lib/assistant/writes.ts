@@ -87,6 +87,14 @@ export const WriteInput = z
     field: z.string().max(40),
     value: z.string().max(1000),
     mode: z.string().max(20),
+    // Ask Claude only (lib/assistant/writes-claude.ts)
+    complaint: z.string().max(200),
+    status: z.string().max(40),
+    reason: z.string().max(300),
+    visit: z.string().max(80),
+    order: z.string().max(200),
+    task: z.string().max(200),
+    to: z.string().max(120),
   })
   .partial();
 

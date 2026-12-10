@@ -9,6 +9,7 @@ import BackButton from "./BackButton";
 import { SHOW_TIPS_EVENT, useShell } from "@/app/ui";
 import { BOARD_FROM_KEY } from "@/lib/board";
 import { SubScoreAlertsSheet, useSubScoreAlerts } from "./sub-score-alerts";
+import { useAssistantEngine } from "./assistant-engine";
 
 type UserRole = "admin" | "subcontractor" | "customer" | null;
 
@@ -270,6 +271,8 @@ export default function CWHeader() {
   // The page name under "Cleaning World": the redesigned screen says its own
   // name (app/ui/shell.ts); older pages fall back to their menu label.
   const shell = useShell();
+  // Which assistant the mic opens (Ask Claude, or Muse after a switch back).
+  const engine = useAssistantEngine(role === "admin" && !isLoginPage);
   const pageName = shell.title || fallbackPageName(pathname);
   const badgeTotal = newNotificationCount + portalCount;
   const matches = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
@@ -410,11 +413,17 @@ export default function CWHeader() {
             </button>
           ) : null}
 
-          {/* Drive mode (app/drive): hands-free Muse for driving. Staff only. */}
+          {/* The Personal Assistant (app/claude): the person's own hands-free agent, made with Claude. Staff only. When the owner switched back to Muse (Settings → Assistants): Drive mode (app/drive). */}
           {role === "admin" && !isLoginPage ? (
-            <Link href="/drive" className="cw-topbar-btn" aria-label="Drive mode: talk to Muse hands-free" title="Drive mode">
-              <span aria-hidden="true">🎙</span> Drive
-            </Link>
+            engine === "muse" ? (
+              <Link href="/drive" className="cw-topbar-btn" aria-label="Drive mode: talk to Muse hands-free" title="Drive mode">
+                <span aria-hidden="true">🎙</span> Drive
+              </Link>
+            ) : (
+              <Link href="/claude" className="cw-topbar-btn" aria-label="Personal Assistant: talk hands-free" title="Personal Assistant">
+                <span aria-hidden="true">🎙</span> Assistant
+              </Link>
+            )
           ) : null}
 
           {/* Muse, Andres's voice agent, lives outside the app (meta.ai): staff only, opens in a new tab. */}

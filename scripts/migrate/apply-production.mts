@@ -9,6 +9,9 @@
 //       apply that one file only; every other pending file stays pending
 //       (e.g. 112, held until about Jan 8 2027)
 //
+// When at least one file was applied, db/readonly-grants.sql runs last (the
+// Personal Assistant's read-only logins; it does nothing where they don't exist).
+//
 // Take a Neon backup branch first. The address comes from
 // .env.production.local (lib/production.mjs); it is never printed.
 import crypto from "node:crypto";
@@ -17,6 +20,7 @@ import path from "node:path";
 import { neon } from "@neondatabase/serverless";
 import { REPO_ROOT } from "./lib/env.mjs";
 import { productionUrl } from "./lib/production.mjs";
+import { applyReadonlyGrants } from "./lib/readonly-grants.mjs";
 
 const apply = process.argv.includes("--apply");
 const onlyAt = process.argv.indexOf("--only");
@@ -62,6 +66,7 @@ const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => /^\d{3}_.+\.sql$/.tes
 for (const [filename] of applied) if (!files.includes(filename)) console.log(`note     ${filename} is recorded as applied but is not a file here any more (renamed).`);
 
 let failed = false;
+let appliedNow = 0;
 for (const filename of files) {
   const text = fs.readFileSync(path.join(MIGRATIONS_DIR, filename), "utf8").replace(/\r\n/g, "\n");
   const checksum = crypto.createHash("sha256").update(text).digest("hex");
@@ -81,5 +86,9 @@ for (const filename of files) {
   const statements = splitStatements(text);
   await sql.transaction([...statements.map((statement) => sql.query(statement)), sql`INSERT INTO schema_migrations (filename, checksum) VALUES (${filename}, ${checksum})`]);
   console.log(`APPLIED  ${filename} (${statements.length} statements)`);
+  appliedNow++;
 }
+
+// New tables / columns: the read-only logins may read them too.
+if (appliedNow > 0 && !(await applyReadonlyGrants(sql))) failed = true;
 process.exitCode = failed ? 1 : 0;

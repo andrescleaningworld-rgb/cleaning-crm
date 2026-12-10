@@ -5,6 +5,8 @@
 //   for Muse voice (made here, shown once, never a shared key).
 //   The owner: each person on or off, remove anyone's key, and everyone's
 //   recent assistant actions. Someone with no CRM login yet can't be turned on.
+//   The owner also picks which AI the assistant buttons use: Ask Claude (the
+//   default, the Personal Assistant) or Muse (kept for rollback), feature_settings "assistantEngine".
 
 import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Screen, SkeletonList, StatusPill, showToast } from "@/app/ui";
@@ -41,6 +43,7 @@ export default function AssistantsPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [newKey, setNewKey] = useState("");
+  const [engine, setEngine] = useState<"claude" | "muse" | "">("");
 
   const load = useCallback(async () => {
     setError("");
@@ -56,7 +59,26 @@ export default function AssistantsPage() {
 
   useEffect(() => {
     void load();
+    fetch("/api/claude", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((json: { engine?: string }) => setEngine(json.engine === "muse" ? "muse" : "claude"))
+      .catch(() => setEngine("claude"));
   }, [load]);
+
+  async function chooseEngine(next: "claude" | "muse") {
+    setBusy("engine");
+    try {
+      const response = await fetch("/api/feature-settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "assistantEngine", value: { engine: next } }) });
+      const json = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!response.ok || !json.success) throw new Error(json.error || "That did not save. Try again.");
+      setEngine(next);
+      showToast(next === "claude" ? "Personal Assistant is on ✓" : "Back to Muse ✓");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "That did not save. Try again.", "bad");
+    } finally {
+      setBusy("");
+    }
+  }
 
   async function post(body: Record<string, unknown>, done: string, busyId: string): Promise<{ key?: string } | null> {
     setBusy(busyId);
@@ -83,7 +105,7 @@ export default function AssistantsPage() {
   const me = data?.me ?? null;
 
   return (
-    <Screen title="Assistants" subtitle="Muse voice and Claude can look things up and, after you say yes, do work in the CRM as you." backHref="/settings">
+    <Screen title="Assistants" subtitle="The Personal Assistant and Muse can look things up and, after you say yes, do work in the CRM as you." backHref="/settings">
       {error ? <ErrorBox title="Could not load" text={error} onRetry={() => void load()} /> : null}
       {!error && data === null ? <SkeletonList /> : null}
       {data && !data.ready ? <p className="ui-muted">Assistants are not set up on this database yet.</p> : null}
@@ -139,6 +161,25 @@ export default function AssistantsPage() {
             </div>
           </Card>
 
+          {data.isOwner && engine ? (
+            <Card title="Which assistant" right={<StatusPill kind="done">{engine === "claude" ? "Personal Assistant" : "Muse"}</StatusPill>}>
+              <div className="ui-stack">
+                <p className="ui-muted">
+                  The header&apos;s mic and the floating button open this one for everyone. The Personal Assistant (made with Claude) can look up anything, knows who you are, and does changes after a spoken yes. Muse is the old helper,
+                  kept so you can switch back.
+                </p>
+                <div className="ui-actions-row">
+                  <BigButton kind={engine === "claude" ? "main" : "second"} busy={busy === "engine"} disabled={Boolean(busy) || engine === "claude"} onClick={() => void chooseEngine("claude")}>
+                    Use the Personal Assistant
+                  </BigButton>
+                  <BigButton kind={engine === "muse" ? "main" : "quiet"} disabled={Boolean(busy) || engine === "muse"} onClick={() => void chooseEngine("muse")}>
+                    Switch back to Muse
+                  </BigButton>
+                </div>
+              </div>
+            </Card>
+          ) : null}
+
           {data.isOwner && data.people ? (
             <Card title="Who can use assistants">
               <div className="ui-stack">
@@ -155,7 +196,7 @@ export default function AssistantsPage() {
                       {person.hasKey ? ` · voice key …${person.keyHint}${person.keyUsedAt ? `, used ${formatCrewDateTime(person.keyUsedAt)}` : ""}` : ""}
                     </p>
                     {person.role === "owner" && person.hasLogin ? (
-                      <p className="ui-muted">The owner is always on in Ask Muse and Drive mode. This switch pauses only the owner&apos;s voice key.</p>
+                      <p className="ui-muted">The owner is always on in the Personal Assistant, Ask Muse and Drive mode. This switch pauses only the owner&apos;s voice key.</p>
                     ) : null}
                     {person.hasLogin ? (
                       <div className="ui-actions-row">

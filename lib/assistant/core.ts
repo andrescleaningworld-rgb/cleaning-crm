@@ -37,7 +37,7 @@ import { SayError } from "@/lib/assistant/say-error";
 export type { Actor } from "@/lib/assistant/registry";
 export type AssistantName = Actor["assistant"];
 
-export const ASSISTANT_LABEL: Record<AssistantName, string> = { "muse-voice": "Muse (voice)", claude: "Claude", "ask-muse": "Ask Muse" };
+export const ASSISTANT_LABEL: Record<AssistantName, string> = { "muse-voice": "Muse (voice)", claude: "Personal Assistant", "ask-muse": "Ask Muse" };
 
 /** Per person, per rolling hour (counted in assistant_actions, so they hold across Vercel instances). */
 export const LIMITS = { reads: 120, prepares: 40, writes: 30, sends: 10 } as const;
@@ -208,13 +208,13 @@ const newActionId = () => `AA${randomBytes(8).toString("base64url")}`;
 
 /** The actions this person may use, for the assistant (name, read or write, what it does). */
 export function listFor(actor: Actor): { name: string; kind: string; about: string }[] {
-  return actionsFor(actor.role).map((action) => ({ name: action.name, kind: action.kind, about: action.about }));
+  return actionsFor(actor.role, actor.assistant).map((action) => ({ name: action.name, kind: action.kind, about: action.about }));
 }
 
 export async function run(actor: Actor, name: string, rawInput: unknown): Promise<Answer> {
   const { language } = actor;
   const action = getAction(name);
-  if (!action) return answer(false, 404, phrase(language, "unknown"));
+  if (!action || (action.claudeOnly && actor.assistant !== "claude")) return answer(false, 404, phrase(language, "unknown"));
   if (action.ownerOnly && actor.role !== "owner") return answer(false, 403, phrase(language, "ownerOnly"));
   const parsed = action.input.safeParse(rawInput ?? {});
   if (!parsed.success) return answer(false, 400, phrase(language, "badInput"));
@@ -249,6 +249,23 @@ export async function run(actor: Actor, name: string, rawInput: unknown): Promis
     RETURNING expires_at
   `) as { expires_at: string }[];
   return answer(true, 200, say, { actionId: id, expiresAt: new Date(rows[0].expires_at).toISOString() });
+}
+
+/**
+ * A read that is not one of the registry's lookups (Ask Claude's database
+ * search): counted in the same hourly limit and written to the Activity Log
+ * like a lookup. false = over the limit (do not run it).
+ */
+export async function noteRead(actor: Actor, name: string, input: Record<string, unknown>, say: string): Promise<boolean> {
+  if (await overLimit(actor, "reads")) return false;
+  const id = newActionId();
+  await getSql()`
+    INSERT INTO assistant_actions (id, assistant, manager_account_id, staff_id, actor_name, actor_role, action, kind, input, say, status)
+    VALUES (${id}, ${actor.assistant}, ${actor.managerAccountId}, ${actor.staffId}, ${actor.name}, ${actor.role}, ${name}, 'read',
+            ${JSON.stringify(input)}::jsonb, ${say.slice(0, 500)}, 'read')
+  `;
+  await logIt(actor, "view", "assistant-lookup", id, `${name}: ${say}`);
+  return true;
 }
 
 /** The person said anything but yes to a read-back: it is dropped (kept as "expired"), never done. */
