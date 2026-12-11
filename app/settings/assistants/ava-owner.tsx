@@ -98,7 +98,7 @@ export default function AvaOwner() {
       <Card title="Ava: suggestions to approve" right={<span className="ui-muted">{suggestions.length}</span>}>
         <div className="ui-stack">
           <p className="ui-muted">
-            Notes Ava suggests from what people told her, and corrections people gave her. Change the words if you like, then add it to that person&apos;s notes or as a company note,
+            Notes Ava suggests from what people told her or habits she noticed in how they use her, and corrections people gave her. Change the words if you like, then add it to that person&apos;s notes or as a company note,
             or reject it. Nothing is used until you approve it. Never made from what customers or subs write.
           </p>
           {!ready ? notReady : null}
@@ -106,7 +106,7 @@ export default function AvaOwner() {
           {suggestions.map((item) => (
             <div key={item.id} className="ui-stack" style={line}>
               <p className="ui-muted">
-                {item.kind === "correction" ? "Correction" : "Suggested note"} · {item.personName || "Someone"} · {formatCrewDateTime(item.createdAt)}
+                {item.kind === "correction" ? "Correction" : item.source === "habit" ? "Habit Ava noticed" : "Suggested note"} · {item.personName || "Someone"} · {formatCrewDateTime(item.createdAt)}
               </p>
               {item.kind === "correction" ? (
                 <p>

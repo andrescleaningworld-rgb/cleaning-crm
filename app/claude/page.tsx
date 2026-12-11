@@ -7,8 +7,13 @@
 //   One giant mic: tap → it listens → Meta turns the words into text
 //   (/api/recordings/transcribe, the Recorder's and Drive mode's) → Claude works
 //   it out (/api/claude) → it answers out loud in the female voice
-//   (app/components/muse-voice.ts) → it listens again by itself. Say "stop" or
-//   "goodbye" (or tap the mic) to end. Mute = it stops talking, still listens.
+//   (app/components/muse-voice.ts) → it listens again by itself. Say "stop",
+//   "goodbye" or "thanks Ava" / "gracias Ava" (or tap the mic) to end; 20
+//   seconds with nobody talking ends it too. Mute = it stops talking, still listens.
+//
+//   From a push (/claude?push=<id>, lib/ava/pushes.ts): Ava opens with the
+//   push's words and suggested replies to tap (they are sent like spoken words;
+//   "Not now" just closes it). Nothing is done without a yes.
 //   Typing and the starter questions work too (answers are then shown, not spoken,
 //   unless the mic is on).
 //
@@ -16,6 +21,9 @@
 //   papers in their square, new complaints on their accounts, to-dos due today:
 //   /api/claude/checkin), shown at once and said out loud when the mic starts,
 //   before it listens.
+//
+//   Trusted kinds (owner's "Do and tell", lib/ava/trust.ts): done at once and
+//   shown as done, each with Undo.
 //
 //   Changes: Claude prepares them and says in one sentence what it will do. One
 //   spoken "yes" (or the Yes button) does them all (/api/claude/act); anything
@@ -34,7 +42,7 @@ type Mode = "off" | "starting" | "listening" | "thinking" | "speaking" | "confir
 type Card = { title: string; detail: string; href: string };
 type Prepared = { actionId: string; name: string; say: string; expiresAt: string };
 type Done = { actionId: string; ok: boolean; say: string; canUndo: boolean };
-type Turn = { id: number; who: "you" | "claude"; text: string; cards?: Card[]; pending?: Prepared[]; state?: "waiting" | "done" | "dropped"; done?: Done[] };
+type Turn = { id: number; who: "you" | "claude"; text: string; cards?: Card[]; pending?: Prepared[]; state?: "waiting" | "done" | "dropped"; done?: Done[]; replies?: string[]; autoDone?: Done[] };
 type HistoryTurn = { role: "user" | "assistant"; text: string };
 
 const plain = (text: string) =>
@@ -45,7 +53,11 @@ const plain = (text: string) =>
     .replace(/[^a-z0-9' ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-const STOP = /^(stop|stop listening|that's all|thats all|bye|goodbye|good bye|bye bye|para|parar|alto|detente|eso es todo|adios|chao)$/;
+const STOP = /^(stop|stop listening|that's all|thats all|bye|goodbye|good bye|bye bye|para|parar|alto|detente|eso es todo|adios|chao|(ok |okay )?(thanks|thank you|thank you so much|thanks a lot) ava|(ok |okay )?(gracias|muchas gracias) ava|(that's all|thats all),? thanks( ava)?|eso es todo,? gracias( ava)?)$/;
+const SPANISH_STOP = /^(para|parar|alto|detente|eso es todo|adios|chao|gracias|muchas gracias|ok gracias)/;
+/** Nobody talked for this long (the ears give up after 20 s): the conversation ends. */
+const QUIET_END_MS = 19_000;
+const NOT_NOW = /^(not now|ahora no)$/i;
 const YES = /^(yes|yeah|yep|yup|yes please|do it|go ahead|confirm|ok do it|okay do it|sure|si|si por favor|dale|hazlo|claro|adelante)( (please|do it|hazlo|dale|go ahead|por favor))*$/;
 const NO_ONLY = /^(no|nope|no thanks|cancel|cancel it|don't|do not|never mind|nevermind|no gracias|cancela|cancelalo|olvidalo)( (no|please|por favor|thanks|gracias))*$/;
 const UNDO = /^(please )?(undo( that| it| the last one| my last change)?|deshaz( eso| lo)?|deshazlo|deshacer( eso)?|anula( eso)?|anulalo)( please| por favor)?$/;
@@ -66,6 +78,8 @@ const SAY = {
   noSignal: { en: "No signal. Try again.", es: "No hay señal. Inténtalo otra vez." },
   bye: { en: "Goodbye.", es: "Adiós." },
   dropped: { en: "Okay, I didn't do it.", es: "Listo, no lo hice." },
+  quietEnd: { en: "I'll stop listening now. Tap the mic when you need me.", es: "Dejo de escuchar. Toca el micrófono cuando me necesites." },
+  quietNote: { en: "Ended after 20 seconds of quiet.", es: "Terminó tras 20 segundos sin hablar." },
   undoAsk: { en: "Undo your last change? Say yes.", es: "¿Deshago tu último cambio? Di sí." },
   okay: { en: "Okay.", es: "Listo." },
 };
@@ -92,6 +106,8 @@ export default function PersonalAssistantPage() {
   const history = useRef<HistoryTurn[]>([]);
   /** Only what the person said in this conversation, sent when it ends (/api/claude/end: note suggestions for the owner to review). */
   const said = useRef<string[]>([]);
+  /** When this conversation started (for its summary: the changes made since then). */
+  const startedAt = useRef<number | null>(null);
   const lang = useRef<Language>("en");
   const mutedRef = useRef(false);
   const nextId = useRef(1);
@@ -103,8 +119,12 @@ export default function PersonalAssistantPage() {
       .then((response) => response.json())
       .then((data: { engine?: string }) => alive && setEngine(data.engine === "muse" ? "muse" : "claude"))
       .catch(() => alive && setEngine("claude"));
-    // The heads-up, shown at once (said when the mic starts).
-    void fetchHeadsUp().then((text) => {
+    // Opened from one of Ava's pushes: she starts with its words and suggested replies.
+    // Otherwise the heads-up, shown at once (said when the mic starts).
+    const pushId = new URLSearchParams(window.location.search).get("push");
+    void (pushId ? fetchPush(pushId) : Promise.resolve(false)).then(async (opened) => {
+      if (opened || !alive) return;
+      const text = await fetchHeadsUp();
       if (alive && text) {
         addTurn({ who: "claude", text });
         remember("assistant", text);
@@ -120,7 +140,36 @@ export default function PersonalAssistantPage() {
     return () => {
       alive = false;
     };
+    // Once, when the page opens (the push or the heads-up).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** One of their own pushes: shown as Ava's opening, with the replies to tap. False when it is gone. */
+  async function fetchPush(id: string): Promise<boolean> {
+    try {
+      const response = await fetch(`/api/ava/push?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as { success?: boolean; push?: { title: string; body: string; replies: { en: string[]; es: string[] } } };
+      if (!data.success || !data.push) return false;
+      const text = `${data.push.title}. ${data.push.body}`;
+      headsUp.current = { say: text, at: Date.now() };
+      addTurn({ who: "claude", text, replies: data.push.replies[lang.current] ?? data.push.replies.en });
+      remember("assistant", text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** A suggested reply under a push: sent like spoken words; "Not now" just closes it. */
+  function reply(turnId: number, text: string) {
+    changeTurn(turnId, { replies: [] });
+    if (NOT_NOW.test(text.trim())) {
+      addTurn({ who: "you", text });
+      addTurn({ who: "claude", text: SAY.okay[lang.current] });
+      return;
+    }
+    send(text);
+  }
 
   /** This person's heads-up sentence ("" when it could not be read). */
   async function fetchHeadsUp(): Promise<string> {
@@ -139,8 +188,11 @@ export default function PersonalAssistantPage() {
   const flushSaid = useCallback(() => {
     const words = said.current.filter((text) => text && !/^(yes|yeah|yep|sí|si|no|ok|okay)\.?$/i.test(text.trim()));
     said.current = [];
-    if (words.length < 2) return;
-    const body = JSON.stringify({ said: words.slice(-20) });
+    const began = startedAt.current;
+    startedAt.current = null;
+    // One real thing said is enough for the summary (note suggestions need two: the server checks).
+    if (words.length < 1) return;
+    const body = JSON.stringify({ said: words.slice(-20), startedAt: began });
     try {
       if (!navigator.sendBeacon?.("/api/claude/end", new Blob([body], { type: "application/json" }))) {
         void fetch("/api/claude/end", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => undefined);
@@ -196,7 +248,10 @@ export default function PersonalAssistantPage() {
   const changeTurn = (id: number, change: Partial<Turn>) => setTurns((now) => now.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
   const remember = (role: HistoryTurn["role"], text: string) => {
     history.current = [...history.current, { role, text }].slice(-8);
-    if (role === "user") said.current = [...said.current, text].slice(-20);
+    if (role === "user") {
+      said.current = [...said.current, text].slice(-20);
+      startedAt.current ??= Date.now() - 60_000;
+    }
   };
 
   /** Says it out loud when the mic is on and not muted; always shown. */
@@ -283,16 +338,18 @@ export default function PersonalAssistantPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, history: history.current, language: lang.current }),
       });
-      const data = (await response.json().catch(() => ({}))) as { say?: string; language?: Language; pending?: Prepared[]; cards?: Card[]; engine?: string };
+      const data = (await response.json().catch(() => ({}))) as { say?: string; language?: Language; pending?: Prepared[]; cards?: Card[]; engine?: string; done?: Done[] };
       if (data.engine === "muse") setEngine("muse");
       const as: Language = data.language === "es" ? "es" : "en";
       lang.current = as;
       setLanguage(as);
       const answer = data.say || SAY.noSignal[as];
       const prepared = Array.isArray(data.pending) ? data.pending : [];
-      const turnId = addTurn({ who: "claude", text: answer, cards: data.cards ?? [], pending: prepared, state: prepared.length ? "waiting" : undefined });
+      const autoDone = Array.isArray(data.done) ? data.done : [];
+      const turnId = addTurn({ who: "claude", text: answer, cards: data.cards ?? [], pending: prepared, state: prepared.length ? "waiting" : undefined, autoDone });
       remember("user", text);
-      remember("assistant", prepared.length ? `${answer}\n(Prepared, waiting for yes: ${prepared.map((p) => p.say).join(" ")})` : answer);
+      const doneNote = autoDone.length ? `\n(Already done: ${autoDone.map((d) => d.say).join(" ")})` : "";
+      remember("assistant", prepared.length ? `${answer}${doneNote}\n(Prepared, waiting for yes: ${prepared.map((p) => p.say).join(" ")})` : `${answer}${doneNote}`);
       pending.current = prepared.length ? { turnId, ids: prepared.map((p) => p.actionId) } : null;
       await say(answer, prepared.length > 0);
     } catch {
@@ -310,8 +367,19 @@ export default function PersonalAssistantPage() {
       while (working.current && active.current) await new Promise((resolve) => setTimeout(resolve, 150));
       if (!active.current || !ears.current) break;
       setMode(pending.current || undoAsked.current ? "confirm" : "listening");
+      const began = Date.now();
       const wav = await ears.current.listen();
       if (!active.current) break;
+      // Nobody said anything for 20 seconds (not a tap or a typed question cutting in): the conversation ends.
+      if (!wav && !working.current && Date.now() - began >= QUIET_END_MS) {
+        if (pending.current) await dropPending(true);
+        undoAsked.current = false;
+        if (!mutedRef.current) await speakAndWait(SAY.quietEnd[lang.current], lang.current, "claude");
+        flushSaid();
+        await end();
+        setNote(SAY.quietNote[lang.current]);
+        return;
+      }
       if (!wav || working.current) continue;
       setMode("thinking");
       let text = "";
@@ -327,7 +395,7 @@ export default function PersonalAssistantPage() {
       if (!active.current) break;
       if (!text) continue;
       if (STOP.test(plain(text))) {
-        const as: Language = /^(para|parar|alto|detente|eso es todo|adios|chao)/.test(plain(text)) ? "es" : lang.current;
+        const as: Language = SPANISH_STOP.test(plain(text)) ? "es" : lang.current;
         if (pending.current) await dropPending(true);
         addTurn({ who: "you", text });
         if (!mutedRef.current) await speakAndWait(SAY.bye[as], as, "claude");
@@ -483,6 +551,16 @@ export default function PersonalAssistantPage() {
             <span className="claude-who">{turn.who === "you" ? (language === "es" ? "Tú" : "You") : "Ava"}</span>
             <p>{turn.text}</p>
 
+            {turn.replies && turn.replies.length ? (
+              <div className="claude-starters" aria-label={language === "es" ? "Respuestas sugeridas" : "Suggested replies"}>
+                {turn.replies.map((text) => (
+                  <button key={text} type="button" className="claude-chip" disabled={busy} onClick={() => reply(turn.id, text)}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
             {turn.pending && turn.pending.length ? (
               <div className={`claude-card claude-pending is-${turn.state}`}>
                 <ul>
@@ -515,6 +593,23 @@ export default function PersonalAssistantPage() {
               </div>
             ) : null}
 
+            {turn.autoDone && turn.autoDone.length ? (
+              <div className="claude-card claude-pending is-done">
+                <ul>
+                  {turn.autoDone.map((item) => (
+                    <li key={item.actionId}>
+                      <strong className={item.ok ? "claude-ok" : "claude-bad"}>{item.ok ? "✓ " : ""}{item.say}</strong>
+                      {item.canUndo ? (
+                        <button type="button" className="claude-small" disabled={busy} onClick={() => tap(() => undoLast(item.actionId))}>
+                          Undo
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
             {turn.cards && turn.cards.length ? (
               <div className="claude-cards">
                 {turn.cards.map((card, index) =>
@@ -536,7 +631,7 @@ export default function PersonalAssistantPage() {
         ))}
       </div>
 
-      {!on && turns.length === 0 ? <p className="drive-hint">Tap the mic and talk. It answers out loud and listens again. Say “stop” or “goodbye” to end. Keep this screen open while you drive.</p> : null}
+      {!on && turns.length === 0 ? <p className="drive-hint">Tap the mic and talk. It answers out loud and listens again. Say “stop”, “goodbye” or “thanks Ava” to end; it also stops after 20 seconds of quiet. Keep this screen open while you drive.</p> : null}
     </div>
   );
 }

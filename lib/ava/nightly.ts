@@ -51,6 +51,9 @@ import { buildSubcontractorPerformanceKey } from "@/lib/subAccountMatching";
 import { SCORE_FORMULA_VERSION } from "@/lib/pg/sub-score-alerts";
 import { addDays } from "@/lib/cleanings";
 import { accountInsights } from "@/lib/ava/insights";
+import { startConversations } from "@/lib/ava/pushes";
+import { suggestHabits } from "@/lib/ava/habits";
+import { demoteAfterUndos } from "@/lib/ava/trust";
 
 export const LIMITS = {
   complaintsMin: 2,
@@ -117,6 +120,9 @@ export type NightlyResult = {
   reopened: number;
   takenDown: number;
   questions: { total: number; gaps: number } | null;
+  /** After a real run: pushes Ava queued to start conversations (step 6), habit notes suggested (step 4). */
+  pushes?: { queued: number; dropped: number };
+  habits?: number;
   errors: string[];
 };
 
@@ -138,7 +144,7 @@ async function activeAccounts(): Promise<AccountRow[]> {
   `) as AccountRow[];
 }
 
-async function ownerSquares(): Promise<string[]> {
+export async function ownerSquares(): Promise<string[]> {
   const rows = (await getSql()`
     SELECT DISTINCT btrim(staff_id) AS staff_id FROM manager_accounts WHERE role = 'owner' AND staff_id IS NOT NULL AND btrim(staff_id) <> ''
   `) as { staff_id: string }[];
@@ -714,6 +720,24 @@ export async function runNightly(options: { dryRun: boolean; by?: string }): Pro
           result.takenDown += rows.length;
         }
       }
+      // Ava starts conversations about what was first found in this run (each person only their own accounts).
+      try {
+        result.pushes = await startConversations(3);
+      } catch (error) {
+        result.errors.push(`pushes: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // Trust levels: a "Do and tell" kind undone twice in 7 days goes back to "Ask" (also checked right after each undo).
+      try {
+        await demoteAfterUndos(ownerSquares);
+      } catch (error) {
+        result.errors.push(`trust: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // Habit notes for the owner to approve (the person's own questions and changes only).
+      try {
+        result.habits = await suggestHabits();
+      } catch (error) {
+        result.errors.push(`habits: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
     result.ran = true;
   } catch (error) {
@@ -721,7 +745,7 @@ export async function runNightly(options: { dryRun: boolean; by?: string }): Pro
   }
 
   if (runId !== null) {
-    const summary = { by: options.by ?? "cron", counts, pinned: result.pinned, updated: result.updated, reopened: result.reopened, takenDown: result.takenDown, questions: result.questions, papers: result.papers.length };
+    const summary = { by: options.by ?? "cron", counts, pinned: result.pinned, updated: result.updated, reopened: result.reopened, takenDown: result.takenDown, questions: result.questions, papers: result.papers.length, pushes: result.pushes ?? null, habits: result.habits ?? 0 };
     await sql`
       UPDATE ava_nightly_runs SET finished_at = now(), ok = ${result.errors.length === 0}, summary = ${JSON.stringify(summary)}::jsonb, error = ${result.errors.join(" | ").slice(0, 2000)}
       WHERE id = ${runId}
