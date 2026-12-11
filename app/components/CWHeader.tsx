@@ -413,14 +413,14 @@ export default function CWHeader() {
             </button>
           ) : null}
 
-          {/* The Personal Assistant (app/claude): the person's own hands-free agent, made with Claude. Staff only. When the owner switched back to Muse (Settings → Assistants): Drive mode (app/drive). */}
+          {/* Ava (app/claude): the person's own hands-free agent, made with Claude. Staff only. When the owner switched back to Muse (Settings → Assistants): Drive mode (app/drive). */}
           {role === "admin" && !isLoginPage ? (
             engine === "muse" ? (
               <Link href="/drive" className="cw-topbar-btn" aria-label="Drive mode: talk to Muse hands-free" title="Drive mode">
                 <span aria-hidden="true">🎙</span> Drive
               </Link>
             ) : (
-              <Link href="/claude" className="cw-topbar-btn" aria-label="Personal Assistant: talk hands-free" title="Personal Assistant">
+              <Link href="/claude" className="cw-topbar-btn" aria-label="Ava: talk hands-free" title="Ava">
                 <span aria-hidden="true">🎙</span> Assistant
               </Link>
             )

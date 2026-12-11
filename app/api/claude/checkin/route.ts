@@ -1,4 +1,4 @@
-// The Personal Assistant's heads-up (lib/claude/personal.ts headsUp): when
+// Ava's heads-up (lib/claude/personal.ts headsUp): when
 // someone opens the assistant, one sentence for them by first name: papers
 // stuck in their board square, new complaints on their accounts, to-dos due
 // today. Staff login; the same on/off as the assistant. Read only.

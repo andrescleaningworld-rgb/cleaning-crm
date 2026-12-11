@@ -109,6 +109,49 @@ const en: StaffHelpContent = {
     link: { href: "/help/how-it-works", label: "See the pictures: How it works" },
   },
   sections: [
+    /* ---------- Daily: Ava ---------- */
+    {
+      id: "ava-ask",
+      group: "daily",
+      page: "Ava",
+      title: "Ask Ava a question or have her do something",
+      steps: [
+        "Tap **Ava** at the top of the page, or the round **Ava** button in the corner, then **Talk to Ava**.",
+        "Say or type what you want: “How many complaints this week?”, “How do I add a sub schedule?”, “Pin a note to remind me to call Greg Friday.”",
+        "Ava looks it up and answers out loud. Cards with the records show on the screen. Tap one to open it.",
+        "If she is going to change something, she tells you first. Say **yes** (or tap it) and only then is it saved.",
+      ],
+      tip: "Ava works for you: “my accounts” and “my board” mean yours. Everything she does is in the Activity Log as “Ava for” your name.",
+      link: { href: "/claude", label: "Open Ava" },
+    },
+    {
+      id: "ava-remember",
+      group: "daily",
+      page: "Ava",
+      title: "Teach Ava something to remember",
+      steps: [
+        "Open **Ava**.",
+        "Say “Remember …” or “Always …”, for example “Always show me Greg's stops first.”",
+        "She keeps it for your next conversations (up to 50 notes, only yours). You can also see them in **Settings** → **Assistants**.",
+        "To drop one, say “Forget the note about Greg.”",
+      ],
+      tip: "Ava's notes only change how she answers you. They never change anything in the CRM.",
+      link: { href: "/claude", label: "Open Ava" },
+    },
+    {
+      id: "ava-papers",
+      group: "daily",
+      page: "Board",
+      title: "Understand Ava's papers on the Board",
+      steps: [
+        "Every night Ava checks your accounts. Problems show as yellow papers labelled **Ava** in your square.",
+        "One paper lists all your accounts with no visit in 30+ days, oldest first. It changes by itself every night.",
+        "Other papers: complaints above normal, unusual supply orders, a sub's score dropping, sub insurance running out, a customer's mood getting worse. More than 5 of one kind come as one list.",
+        "Fix it, then tap **Done**. Ava takes her paper down herself when the problem is gone.",
+      ],
+      tip: "A list you marked Done comes back only when a new account shows up on it.",
+      link: { href: "/board", label: "Open Board" },
+    },
     /* ---------- Daily: Board ---------- */
     {
       id: "board-my-work",
@@ -203,6 +246,19 @@ const en: StaffHelpContent = {
     },
 
     /* ---------- Daily: Accounts center ---------- */
+    {
+      id: "account-insights",
+      group: "daily",
+      page: "Accounts center",
+      title: "See how a customer feels (Customer insights)",
+      steps: [
+        "Open the account.",
+        "Find the **Customer insights** card. The pill shows the mood: Happy, Steady, Slipping or Unhappy, with ↓ when it is getting worse.",
+        "**Keeps coming up** shows the same problem 2 or more times in 90 days. Fix that first.",
+        "An **Idea** line means they order the same extra job every year in that season: offer it before they ask.",
+      ],
+      tip: "You can also ask Ava: “How is Rose Brand feeling?” or “Which of my customers are slipping?”",
+    },
     {
       id: "account-new",
       group: "daily",
@@ -966,6 +1022,34 @@ const en: StaffHelpContent = {
 
     /* ---------- Settings ---------- */
     {
+      id: "settings-ava-review",
+      group: "settings",
+      page: "Settings",
+      title: "Approve what Ava learns, and check her nightly check (owner)",
+      steps: [
+        "Open **Settings**, then **Assistants**.",
+        "**Ava: suggestions to approve**: notes Ava suggests and corrections people gave her. Change the words if you like.",
+        "Tap **Add to … notes**, **Add as company note** or **Reject**. Nothing is used until you approve it.",
+        "**Ava: nightly check**: tap **Preview tonight's check** to see what she would pin (nothing changes), or **Run it now**.",
+      ],
+      tip: "Your square gets one Ava paper a week with questions the guide couldn't answer: add those to Help.",
+      link: { href: "/settings/assistants", label: "Open Assistants" },
+    },
+    {
+      id: "settings-ava-notes",
+      group: "settings",
+      page: "Settings",
+      title: "See or change Ava's notes (yours, and the company's)",
+      steps: [
+        "Open **Settings** at the bottom of the side menu.",
+        "Tap **Assistants**.",
+        "**Ava: my notes** shows what you asked Ava to remember. Type a new one and tap **Add my note**, or tap **Remove**.",
+        "**Ava: company notes** are rules everyone's Ava follows. Only the owner can **Add company note**, **Edit** or **Remove**.",
+      ],
+      tip: "Company notes never let Ava skip asking for your yes before a change.",
+      link: { href: "/settings/assistants", label: "Open Assistants" },
+    },
+    {
       id: "settings-team",
       group: "settings",
       page: "Settings",
@@ -1135,6 +1219,49 @@ const es: StaffHelpContent = {
     link: { href: "/help/how-it-works", label: "Ver los dibujos: How it works" },
   },
   sections: [
+    /* ---------- Diario: Ava ---------- */
+    {
+      id: "ava-ask",
+      group: "daily",
+      page: "Ava",
+      title: "Preguntarle algo a Ava o pedirle que haga algo",
+      steps: [
+        "Toca **Ava** arriba en la página, o el botón redondo **Ava** en la esquina, y luego **Talk to Ava**.",
+        "Di o escribe lo que quieres: “¿Cuántas quejas hay esta semana?”, “¿Cómo agrego un horario de sub?”, “Ponme un papel para llamar a Greg el viernes.”",
+        "Ava lo busca y contesta en voz alta. En la pantalla salen tarjetas con los registros. Toca una para abrirla.",
+        "Si va a cambiar algo, te lo dice primero. Di **sí** (o tócalo) y solo entonces se guarda.",
+      ],
+      tip: "Ava trabaja para ti: “mis cuentas” y “mi board” son las tuyas. Todo lo que hace queda en el Activity Log como “Ava for” y tu nombre.",
+      link: { href: "/claude", label: "Abrir Ava" },
+    },
+    {
+      id: "ava-remember",
+      group: "daily",
+      page: "Ava",
+      title: "Enseñarle a Ava algo para recordar",
+      steps: [
+        "Abre **Ava**.",
+        "Di “Recuerda …” o “Siempre …”, por ejemplo “Siempre muéstrame primero las paradas de Greg.”",
+        "Lo guarda para tus próximas conversaciones (hasta 50 notas, solo tuyas). También las ves en **Settings** → **Assistants**.",
+        "Para borrar una, di “Olvida la nota de Greg.”",
+      ],
+      tip: "Las notas de Ava solo cambian cómo te contesta. Nunca cambian nada en el CRM.",
+      link: { href: "/claude", label: "Abrir Ava" },
+    },
+    {
+      id: "ava-papers",
+      group: "daily",
+      page: "Board",
+      title: "Entender los papeles de Ava en el Board",
+      steps: [
+        "Cada noche Ava revisa tus cuentas. Los problemas salen como papeles amarillos con la etiqueta **Ava** en tu cuadro.",
+        "Un papel lista todas tus cuentas sin visita en 30 días o más, la más vieja primero. Cambia solo cada noche.",
+        "Otros papeles: quejas más de lo normal, pedidos de suministros raros, la puntuación de un sub que baja, el seguro de un sub que se vence, el ánimo de un cliente que va empeorando. Más de 5 de un tipo llegan como una sola lista.",
+        "Arréglalo y toca **Done**. Ava quita su papel sola cuando el problema ya no está.",
+      ],
+      tip: "Una lista que marcaste Done vuelve solo cuando aparece una cuenta nueva en ella.",
+      link: { href: "/board", label: "Abrir Board" },
+    },
     /* ---------- Diario: Board ---------- */
     {
       id: "board-my-work",
@@ -1229,6 +1356,19 @@ const es: StaffHelpContent = {
     },
 
     /* ---------- Diario: Accounts center ---------- */
+    {
+      id: "account-insights",
+      group: "daily",
+      page: "Accounts center",
+      title: "Ver cómo se siente un cliente (Customer insights)",
+      steps: [
+        "Abre la cuenta.",
+        "Busca la tarjeta **Customer insights**. La etiqueta muestra el ánimo: Happy, Steady, Slipping o Unhappy, con ↓ cuando va empeorando.",
+        "**Keeps coming up** muestra el mismo problema 2 veces o más en 90 días. Arregla eso primero.",
+        "Una línea **Idea** quiere decir que piden el mismo trabajo extra cada año en esa temporada: ofrécelo antes de que lo pidan.",
+      ],
+      tip: "También le puedes preguntar a Ava: “¿Cómo se siente Rose Brand?” o “¿Cuáles de mis clientes van empeorando?”",
+    },
     {
       id: "account-new",
       group: "daily",
@@ -1991,6 +2131,34 @@ const es: StaffHelpContent = {
     },
 
     /* ---------- Configuración ---------- */
+    {
+      id: "settings-ava-review",
+      group: "settings",
+      page: "Settings",
+      title: "Aprobar lo que Ava aprende y ver su revisión de la noche (dueño)",
+      steps: [
+        "Abre **Settings** y luego **Assistants**.",
+        "**Ava: suggestions to approve**: notas que Ava sugiere y correcciones que le dio la gente. Cambia las palabras si quieres.",
+        "Toca **Add to … notes**, **Add as company note** o **Reject**. Nada se usa hasta que lo apruebes.",
+        "**Ava: nightly check**: toca **Preview tonight's check** para ver lo que pondría (no cambia nada), o **Run it now**.",
+      ],
+      tip: "Tu cuadro recibe un papel de Ava cada semana con preguntas que la guía no supo contestar: agrégalas a Help.",
+      link: { href: "/settings/assistants", label: "Abrir Assistants" },
+    },
+    {
+      id: "settings-ava-notes",
+      group: "settings",
+      page: "Settings",
+      title: "Ver o cambiar las notas de Ava (las tuyas y las de la compañía)",
+      steps: [
+        "Abre **Settings** abajo en el menú del lado.",
+        "Toca **Assistants**.",
+        "**Ava: my notes** muestra lo que le pediste a Ava que recuerde. Escribe una nueva y toca **Add my note**, o toca **Remove**.",
+        "**Ava: company notes** son reglas que sigue la Ava de todos. Solo el dueño puede **Add company note**, **Edit** o **Remove**.",
+      ],
+      tip: "Las notas de la compañía nunca dejan que Ava cambie algo sin tu sí.",
+      link: { href: "/settings/assistants", label: "Abrir Assistants" },
+    },
     {
       id: "settings-team",
       group: "settings",

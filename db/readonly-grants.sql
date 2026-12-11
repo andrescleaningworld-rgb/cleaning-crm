@@ -27,7 +27,9 @@ DECLARE
   money  text := '(revenue|price|pay($|_)|_pay|amount|commission|cost|margin|total)';
   blocked text[] := ARRAY['manager_accounts','portal_users','portal_tokens','portal_access','board_tv_links',
                           'markate_connection','bouncie_connection','assistant_access','sub_setup_links','sub_pins',
-                          'schema_migrations','migration_runs','migration_issues','migration_overrides'];
+                          'schema_migrations','migration_runs','migration_issues','migration_overrides',
+                          -- Ava's per-person tables (117): one person's questions, chats and settings are not another's to read.
+                          'ava_suggestions','ava_questions','ava_chat_summaries','ava_pushes','ava_person_settings'];
 BEGIN
   FOR r IN
     SELECT rolname, rolname = 'crm_reader_manager' AS no_money

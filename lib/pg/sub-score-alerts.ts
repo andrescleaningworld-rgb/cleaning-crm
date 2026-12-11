@@ -34,7 +34,7 @@ import { buildSubcontractorPerformanceKey } from "@/lib/subAccountMatching";
 /** A score under this is an alert. */
 export const ALERT_BELOW = 6;
 /** The score rules in lib/googleSheets.ts. 2 = workload points (accounts + sub pay ÷ 500), 2026-11-05; 3 = priority x validity weight (lib/complaintWeights.ts), 2026-11-09; 4 = fast fix bonus and Merged never counts, 2026-11-09. */
-const SCORE_FORMULA_VERSION = 4;
+export const SCORE_FORMULA_VERSION = 4;
 const CHECK_EVERY_MS = 10 * 60_000;
 
 export type SubScoreAlert = {

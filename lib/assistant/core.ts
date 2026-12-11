@@ -37,7 +37,7 @@ import { SayError } from "@/lib/assistant/say-error";
 export type { Actor } from "@/lib/assistant/registry";
 export type AssistantName = Actor["assistant"];
 
-export const ASSISTANT_LABEL: Record<AssistantName, string> = { "muse-voice": "Muse (voice)", claude: "Personal Assistant", "ask-muse": "Ask Muse" };
+export const ASSISTANT_LABEL: Record<AssistantName, string> = { "muse-voice": "Muse (voice)", claude: "Ava", "ask-muse": "Ask Muse" };
 
 /** Per person, per rolling hour (counted in assistant_actions, so they hold across Vercel instances). */
 export const LIMITS = { reads: 120, prepares: 40, writes: 30, sends: 10 } as const;

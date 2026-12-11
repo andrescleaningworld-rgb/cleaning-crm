@@ -1,6 +1,6 @@
 "use client";
 
-// The Personal Assistant ("Assistant" on the buttons): the logged-in person's
+// Ava (called "the Personal Assistant" until Dec 11 2026): the logged-in person's
 // own hands-free CRM agent, made with Claude (lib/claude/agent.ts). Staff only
 // (proxy.ts default gate; /api/claude checks the login too).
 //
@@ -90,6 +90,8 @@ export default function PersonalAssistantPage() {
   const pending = useRef<{ turnId: number; ids: string[] } | null>(null);
   const undoAsked = useRef(false);
   const history = useRef<HistoryTurn[]>([]);
+  /** Only what the person said in this conversation, sent when it ends (/api/claude/end: note suggestions for the owner to review). */
+  const said = useRef<string[]>([]);
   const lang = useRef<Language>("en");
   const mutedRef = useRef(false);
   const nextId = useRef(1);
@@ -133,6 +135,29 @@ export default function PersonalAssistantPage() {
     }
   }
 
+  /** The conversation is over (Exit, "stop", leaving the page): hand over what the person said, once. */
+  const flushSaid = useCallback(() => {
+    const words = said.current.filter((text) => text && !/^(yes|yeah|yep|sí|si|no|ok|okay)\.?$/i.test(text.trim()));
+    said.current = [];
+    if (words.length < 2) return;
+    const body = JSON.stringify({ said: words.slice(-20) });
+    try {
+      if (!navigator.sendBeacon?.("/api/claude/end", new Blob([body], { type: "application/json" }))) {
+        void fetch("/api/claude/end", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => undefined);
+      }
+    } catch {
+      /* best effort: a lost suggestion is no harm */
+    }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", flushSaid);
+    return () => {
+      window.removeEventListener("pagehide", flushSaid);
+      flushSaid();
+    };
+  }, [flushSaid]);
+
   const end = useCallback(async (why = "") => {
     active.current = false;
     stopSpeaking();
@@ -142,8 +167,12 @@ export default function PersonalAssistantPage() {
     release.current?.();
     release.current = null;
     setMode("off");
-    if (why) setNote(why);
-  }, []);
+    if (why) {
+      setNote(why);
+      // "Stop" / "goodbye": this conversation is over.
+      flushSaid();
+    }
+  }, [flushSaid]);
 
   useEffect(() => () => void end(), [end]);
 
@@ -167,6 +196,7 @@ export default function PersonalAssistantPage() {
   const changeTurn = (id: number, change: Partial<Turn>) => setTurns((now) => now.map((turn) => (turn.id === id ? { ...turn, ...change } : turn)));
   const remember = (role: HistoryTurn["role"], text: string) => {
     history.current = [...history.current, { role, text }].slice(-8);
+    if (role === "user") said.current = [...said.current, text].slice(-20);
   };
 
   /** Says it out loud when the mic is on and not muted; always shown. */
@@ -301,6 +331,7 @@ export default function PersonalAssistantPage() {
         if (pending.current) await dropPending(true);
         addTurn({ who: "you", text });
         if (!mutedRef.current) await speakAndWait(SAY.bye[as], as, "claude");
+        flushSaid();
         await end();
         return;
       }
@@ -376,9 +407,9 @@ export default function PersonalAssistantPage() {
           <Link href="/" className="drive-exit">
             ← Exit
           </Link>
-          <span className="drive-title">Personal Assistant</span>
+          <span className="drive-title">Ava</span>
         </div>
-        <p className="drive-note">The Personal Assistant is turned off: the owner switched back to Muse (Settings → Assistants).</p>
+        <p className="drive-note">Ava is turned off: the owner switched back to Muse (Settings → Assistants).</p>
         <Link href="/drive" className="claude-chip">
           Open Muse Drive mode
         </Link>
@@ -389,10 +420,17 @@ export default function PersonalAssistantPage() {
   return (
     <div className="drive claude" data-mode={mode}>
       <div className="drive-top">
-        <Link href="/" className="drive-exit" onClick={() => void end()}>
+        <Link
+          href="/"
+          className="drive-exit"
+          onClick={() => {
+            flushSaid();
+            void end();
+          }}
+        >
           ← Exit
         </Link>
-        <span className="drive-title">Personal Assistant</span>
+        <span className="drive-title">Ava</span>
         <button type="button" className="claude-mute" aria-pressed={muted} onClick={toggleMute}>
           {muted ? "🔇 Muted" : "🔊 Voice on"}
         </button>
@@ -403,7 +441,7 @@ export default function PersonalAssistantPage() {
         type="button"
         className="drive-mic"
         aria-pressed={on}
-        aria-label={on ? "Stop listening" : "Start talking to your assistant"}
+        aria-label={on ? "Stop listening" : "Start talking to Ava"}
         onClick={() => (on ? void end() : void start())}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -442,7 +480,7 @@ export default function PersonalAssistantPage() {
       <div className="claude-turns" aria-live="polite">
         {turns.map((turn) => (
           <div key={turn.id} className={`claude-turn claude-${turn.who}`}>
-            <span className="claude-who">{turn.who === "you" ? (language === "es" ? "Tú" : "You") : "Assistant"}</span>
+            <span className="claude-who">{turn.who === "you" ? (language === "es" ? "Tú" : "You") : "Ava"}</span>
             <p>{turn.text}</p>
 
             {turn.pending && turn.pending.length ? (

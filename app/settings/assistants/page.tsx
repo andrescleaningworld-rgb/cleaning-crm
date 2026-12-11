@@ -6,11 +6,15 @@
 //   The owner: each person on or off, remove anyone's key, and everyone's
 //   recent assistant actions. Someone with no CRM login yet can't be turned on.
 //   The owner also picks which AI the assistant buttons use: Ask Claude (the
-//   default, the Personal Assistant) or Muse (kept for rollback), feature_settings "assistantEngine".
+//   default, Ava) or Muse (kept for rollback), feature_settings "assistantEngine".
+//   Everyone: Ava's notes, theirs and the company's (./ava-notes.tsx; the owner edits the company ones).
+//   The owner: Ava's suggestions to approve and the nightly check (./ava-owner.tsx).
 
 import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Screen, SkeletonList, StatusPill, showToast } from "@/app/ui";
 import { formatCrewDateTime } from "@/lib/crewDateTime";
+import AvaNotes from "./ava-notes";
+import AvaOwner from "./ava-owner";
 
 type Person = {
   managerAccountId: string;
@@ -72,7 +76,7 @@ export default function AssistantsPage() {
       const json = (await response.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (!response.ok || !json.success) throw new Error(json.error || "That did not save. Try again.");
       setEngine(next);
-      showToast(next === "claude" ? "Personal Assistant is on ✓" : "Back to Muse ✓");
+      showToast(next === "claude" ? "Ava is on ✓" : "Back to Muse ✓");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "That did not save. Try again.", "bad");
     } finally {
@@ -105,7 +109,7 @@ export default function AssistantsPage() {
   const me = data?.me ?? null;
 
   return (
-    <Screen title="Assistants" subtitle="The Personal Assistant and Muse can look things up and, after you say yes, do work in the CRM as you." backHref="/settings">
+    <Screen title="Assistants" subtitle="Ava and Muse can look things up and, after you say yes, do work in the CRM as you." backHref="/settings">
       {error ? <ErrorBox title="Could not load" text={error} onRetry={() => void load()} /> : null}
       {!error && data === null ? <SkeletonList /> : null}
       {data && !data.ready ? <p className="ui-muted">Assistants are not set up on this database yet.</p> : null}
@@ -161,16 +165,20 @@ export default function AssistantsPage() {
             </div>
           </Card>
 
+          <AvaNotes />
+
+          {data.isOwner ? <AvaOwner /> : null}
+
           {data.isOwner && engine ? (
-            <Card title="Which assistant" right={<StatusPill kind="done">{engine === "claude" ? "Personal Assistant" : "Muse"}</StatusPill>}>
+            <Card title="Which assistant" right={<StatusPill kind="done">{engine === "claude" ? "Ava" : "Muse"}</StatusPill>}>
               <div className="ui-stack">
                 <p className="ui-muted">
-                  The header&apos;s mic and the floating button open this one for everyone. The Personal Assistant (made with Claude) can look up anything, knows who you are, and does changes after a spoken yes. Muse is the old helper,
+                  The header&apos;s mic and the floating button open this one for everyone. Ava (made with Claude) can look up anything, knows who you are, and does changes after a spoken yes. Muse is the old helper,
                   kept so you can switch back.
                 </p>
                 <div className="ui-actions-row">
                   <BigButton kind={engine === "claude" ? "main" : "second"} busy={busy === "engine"} disabled={Boolean(busy) || engine === "claude"} onClick={() => void chooseEngine("claude")}>
-                    Use the Personal Assistant
+                    Use Ava
                   </BigButton>
                   <BigButton kind={engine === "muse" ? "main" : "quiet"} disabled={Boolean(busy) || engine === "muse"} onClick={() => void chooseEngine("muse")}>
                     Switch back to Muse
@@ -196,7 +204,7 @@ export default function AssistantsPage() {
                       {person.hasKey ? ` · voice key …${person.keyHint}${person.keyUsedAt ? `, used ${formatCrewDateTime(person.keyUsedAt)}` : ""}` : ""}
                     </p>
                     {person.role === "owner" && person.hasLogin ? (
-                      <p className="ui-muted">The owner is always on in the Personal Assistant, Ask Muse and Drive mode. This switch pauses only the owner&apos;s voice key.</p>
+                      <p className="ui-muted">The owner is always on in Ava, Ask Muse and Drive mode. This switch pauses only the owner&apos;s voice key.</p>
                     ) : null}
                     {person.hasLogin ? (
                       <div className="ui-actions-row">

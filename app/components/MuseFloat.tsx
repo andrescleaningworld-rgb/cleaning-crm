@@ -1,11 +1,11 @@
 "use client";
 
-// The floating Muse button, bottom corner of every staff page (app/layout.tsx).
+// The floating Ava button (was Muse), bottom corner of every staff page (app/layout.tsx).
 // Tap it for a slide-up panel with:
 //   - An account search box: starts on the account you are on (or the last
 //     one opened in this browser, ./last-account.tsx); pick any account.
 //   - Summary of that account (./muse-summary.tsx).
-//   - Personal Assistant (/claude, the hands-free agent made with Claude), or after the owner switches
+//   - Ava (/claude, the hands-free agent made with Claude), or after the owner switches
 //     back to Muse in Settings → Assistants, Ask Muse (./ask-muse.tsx).
 //   - Recorder (./recorder/Recorder.tsx) for that account.
 // Route planning is not here: Plan my route / Plan my week are on the Visits
@@ -92,17 +92,17 @@ export default function MuseFloat() {
   return (
     <>
       <div className="muse-fab-room" aria-hidden="true" />
-      <button type="button" className="muse-fab" aria-label={engine === "claude" ? "Assistant, account summary and recorder" : "Muse: ask, account summary and recorder"} aria-haspopup="dialog" onClick={() => setPanel("muse")}>
+      <button type="button" className="muse-fab" aria-label={engine === "claude" ? "Ava, account summary and recorder" : "Muse: ask, account summary and recorder"} aria-haspopup="dialog" onClick={() => setPanel("muse")}>
         <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" />
           <path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
         </svg>
-        <span>{engine === "claude" ? "Assistant" : "Muse"}</span>
+        <span>{engine === "claude" ? "Ava" : "Muse"}</span>
       </button>
 
       <Sheet
         open={panel === "muse"}
-        title={engine === "claude" ? "Assistant" : "Muse"}
+        title={engine === "claude" ? "Ava" : "Muse"}
         text={chosen ? (onThisAccount ? "This account:" : last && last.id === chosen.id ? "The last account you opened:" : "The account you picked:") : "Pick an account for its summary and the Recorder."}
         onClose={() => setPanel("none")}
       >
@@ -116,7 +116,7 @@ export default function MuseFloat() {
                 router.push("/claude");
               }}
             >
-              🎙 Personal Assistant
+              🎙 Talk to Ava
             </BigButton>
           ) : (
             <BigButton onClick={() => setPanel("ask")}>💬 Ask Muse</BigButton>

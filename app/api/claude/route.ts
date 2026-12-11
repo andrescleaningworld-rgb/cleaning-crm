@@ -1,7 +1,7 @@
-// The Personal Assistant (app/claude, made with Claude): one thing the person said or typed → Claude works
+// Ava (app/claude, made with Claude): one thing the person said or typed → Claude works
 // it out (lib/claude/agent.ts) → a short spoken answer, cards, and the
 // changes it prepared (nothing saved yet). Staff login only (proxy.ts default
-// gate; checked again here). Runs as that person ("Personal Assistant for <person>" in the
+// gate; checked again here). Runs as that person ("Ava for <person>" in the
 // Activity Log); the owner's per-person on/off in Settings → Assistants
 // applies, the owner is always on.
 //
@@ -17,6 +17,7 @@ import { getAdminIdentity } from "@/lib/adminSession";
 import { assistantEngine } from "@/lib/claude/engine";
 import { actorFor } from "@/lib/assistant/core";
 import { languageOfText, runAgent, type AgentTurn } from "@/lib/claude/agent";
+import { logQuestion } from "@/lib/ava/learning";
 
 // A few look-ups and Claude's thinking: well under a minute, with room.
 export const maxDuration = 120;
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
     const language = languageOfText(text, before);
     if (!text) return NextResponse.json({ success: false, say: language === "es" ? "No te escuché." : "I didn't hear anything.", language }, { status: 400, ...noStore });
     if ((await assistantEngine()) !== "claude") {
-      return NextResponse.json({ success: false, say: language === "es" ? "El asistente está apagado. Usa Muse." : "The Personal Assistant is turned off. Use Muse.", language, engine: "muse" }, { status: 409, ...noStore });
+      return NextResponse.json({ success: false, say: language === "es" ? "Ava está apagada. Usa Muse." : "Ava is turned off. Use Muse.", language, engine: "muse" }, { status: 409, ...noStore });
     }
 
     const who = await actorFor(identity.accountId, "claude", language, { ownerAlwaysOn: true });
@@ -51,7 +52,9 @@ export async function POST(request: NextRequest) {
       .filter((turn) => turn && (turn.role === "user" || turn.role === "assistant"))
       .map((turn) => ({ role: turn.role as AgentTurn["role"], text: String(turn.text ?? "").slice(0, 1500) }));
 
-    const answer = await runAgent(actor, text, history);
+    const { guide, ...answer } = await runAgent(actor, text, history);
+    // For the nightly guide-gap and question-pattern paper (migration 117; quiet before it).
+    await logQuestion(actor, text, guide ?? { searched: false, missed: false });
     return NextResponse.json({ success: answer.ok, ...answer }, noStore);
   } catch (error) {
     console.error("[claude POST]", error instanceof Error ? error.message : error);

@@ -1,8 +1,8 @@
-// The Personal Assistant: the person's answer to a read-back (a spoken "yes" or a tap).
+// Ava: the person's answer to a read-back (a spoken "yes" or a tap).
 // Staff login; the same person, through the same assistant ("claude"). Only
 // says yes / no / undo to changes Claude PREPARED (lib/claude/agent.ts), through
 // the shared core (lib/assistant/core.ts): each is done once, before it
-// expires (5 minutes), and written to the Activity Log as "Personal Assistant for <person>".
+// expires (5 minutes), and written to the Activity Log as "Ava for <person>".
 //
 //   { op: "confirm", actionIds: [...] }  yes: every prepared change, in order. One yes for all.
 //   { op: "cancel",  actionIds: [...] }  no: dropped, never saved

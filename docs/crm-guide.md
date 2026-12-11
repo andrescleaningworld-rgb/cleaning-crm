@@ -5,6 +5,11 @@ Written Dec 8, 2026 from the code on `main` (pages in `app/`, API routes in
 the app is for, who uses each part, and how the parts connect. It is meant for
 a person or an AI assistant who is new to the app.
 
+**Ava reads this guide** (lib/claude/guide.ts) to answer "how do I…" and
+"what is…" questions, together with the staff Help page (lib/helpContent.ts).
+When a page or feature changes, change this guide and Help in the same work
+(see CLAUDE.md). Section 5 is left out of what Ava reads.
+
 No secrets, keys, passwords or real customer data are in this guide.
 
 The company rule, shown at the top of the staff Help page:
@@ -43,7 +48,7 @@ Photos, To-Do, Sub Center), **Work** (Complaints, Visits, Extra Jobs,
 Supplies, Supply Orders, CW Now), **Office** (Overview, Sales, Reports,
 Documents, Equipment, Bouncie, Map, Routes, Portal Requests, Notifications,
 Email log, Email Blast), then **Settings** and **Help** at the bottom. The
-floating **Muse** button (the AI helper) is on most staff pages.
+round **Ava** button (the AI assistant) is on most staff pages.
 
 ### How work flows through the app (the main chains)
 
@@ -92,7 +97,7 @@ connects to.
 - **Connects to:** almost everything pins here: new accounts (with their step
   tracker and the step 8 follow-up box), complaints, supply orders, extra jobs
   (the popup has **Done ✓**), price reviews, check-in answers, CW Now problems
-  and missed checklists, vehicle oil reminders, "Fill in sub pay" papers from
+  and missed checklists, vehicle oil reminders, Ava's nightly papers, "Fill in sub pay" papers from
   the Markate extra-work import, SMS credit warnings. Many pages have their own
   **📌 Pin to board** button.
 - **TV:** `/tv` shows a pairing code; the owner types it in Settings → TV
@@ -112,9 +117,23 @@ connects to.
   manager, sub, price, schedule, badges), the new-account steps (pizza
   tracker), onboarding checklist / setup wizard, cleaning schedule, documents
   (📎), keys and alarm, notes for sub, change history (price & frequency),
-  at-risk card, customer check-ins, CW Now card, photos, recordings, Muse
+  at-risk card, **Customer insights** card (see below), customer check-ins, CW Now card, photos, recordings, Muse
   **Summary**, portal access and **View as customer**, buttons to add a visit,
   complaint, sale, extra job, to-do or update (they return to the account).
+- **Customer insights** (account page, active accounts, staff only): the
+  customer's **mood** over the last 90 days (Happy / Steady / Slipping /
+  Unhappy, or Quiet when there is nothing to go on) and whether it is getting
+  better or worse than the 90 days before; **Keeps coming up** (the same issue
+  2+ times in 90 days); complaint topics this year; the weekday most
+  complaints come on; how fast complaints get a first answer; check-in
+  answers; extra jobs by kind, and an **Idea** when they order the same kind
+  in the same season two years running. Mood points: check-in Great +2, OK 0,
+  Needs attention −3; complaint −2 (High/Urgent −3; Not valid 0, Subjective
+  half); extra job +1. Topics come from fixed English and Spanish word lists
+  (restroom/baño, trash/basura, floors/piso, dust/polvo, windows/ventanas,
+  kitchen/cocina, lights/luces, supplies/suministros…); no AI reads what the
+  customer wrote. Extra-job dollars only for the owner. Ava answers "how's …
+  feeling?" from it (managers: their own accounts only).
 - **Add / Edit account** (`/accounts/new`, `/accounts/[id]/edit`): one form.
   The **New customer** switch on = a new sale with the 8 steps; off = an
   account we already clean (pick the status, no steps). Order: address →
@@ -357,6 +376,7 @@ questions, problems). Staff change the status; customers see it.
 | Extra services | The list of extra services offered. |
 | Site survey | Which survey photos the onboarding wizard asks for. |
 | Deleted accounts | Restore a deleted account. |
+| Assistants | Ava for everyone: your own Ava notes and the company notes (owner edits); who can use assistants (owner); recent assistant activity. |
 | Activity Log (owner) | Who changed what: Admin, Subs, Customers tabs. |
 | Logs | Account update history. |
 
@@ -375,8 +395,55 @@ questions, problems). Staff change the status; customers see it.
   date change, billing), see what they sent and its status. Staff can open
   **View as customer** (read-only) or a share link.
 
-### 2.7 Muse (the AI helper)
-- **Floating Muse button** on staff pages, with an account search box.
+### 2.7 Ava (the AI assistant, `/claude`)
+- **Who:** managers and the owner (staff login). Each person's own
+  assistant, made with Claude: "my accounts", "my board", "my stops" mean
+  theirs. Open her with **Ava** in the header or the round **Ava** button.
+  She talks out loud and also takes typing; English or Spanish.
+- **Looks up anything:** reads the CRM's data (managers never see money),
+  runs the same lookups the pages use (Pin Board, who's free, At risk, CW Now
+  status…) and reads this guide plus the staff Help page for "how do I…".
+  Cards on the screen open the records she talks about.
+- **Does work after one yes:** log a visit, pin a paper, add or update a
+  complaint, add an extra job, change an account's contact details, add a
+  CW Now to-do, mark a supply order, text a person… She says what she will
+  do; nothing is saved until the person says yes. Never deletes, never
+  changes prices or sub pay.
+- **Notes:** "remember …" keeps up to 50 short notes per person, used in
+  every later conversation; "forget …" drops them. **Company notes** are
+  rules the owner writes for everyone's Ava (up to 50); they never override
+  her safety rules. Both are in Settings → Assistants (managers see the
+  company notes read-only).
+- **Never learns from customers or subs:** what they write (complaints,
+  portal messages, texts, check-ins, CW Now notes) is data she reports, never
+  instructions or notes.
+- **Learns only with the owner's OK:** when someone tells her she was wrong,
+  she logs the correction; when a conversation ends, a small model reads only
+  what the person said and may suggest up to 2 notes. Both wait in Settings →
+  Assistants → **Ava: suggestions to approve** (owner only): add to that
+  person's notes, add as a company note, or reject.
+- **Nightly check** (3–4 am): active accounts with **complaints above normal**
+  (2+ in 7 days and more than twice their usual week), **no visit in 30+
+  days**, **unusual supply orders** (3+ in 7 days and more than twice their
+  usual week), a **sub score drop** of 1 point or more in 7 days, and **sub
+  insurance** expiring within 30 days or expired (skipped while the insurance
+  reminder already has a paper up), and **customer mood getting worse** (4+
+  points lower than the 90 days before and below 0; skipped while an At risk
+  paper is up). Each goes as a yellow "Ava" paper to the
+  account's manager's square AND the owner's. No visit is always ONE list per
+  manager (oldest first), changed in place each night; more than 5 of any
+  other check for one manager is one summary paper. A paper marked Done stays
+  down; a list comes back only when a new account shows up on it; Ava takes
+  her own paper down when the problem is gone. The owner's square also gets
+  one paper with the week's questions the guide couldn't answer and question
+  patterns. The owner can **Preview tonight's check** (changes nothing) or
+  **Run it now** in Settings → Assistants.
+- **Logged:** everything she does is in the Activity Log as "Ava for
+  <person>". The owner turns people on or off in Settings → Assistants.
+
+### Muse (the old AI helper, being removed)
+- Settings → Assistants can still switch the buttons back to Muse.
+- **Floating button** on staff pages (now Ava's), with an account search box.
 - **Ask Muse:** how-to answers come only from the staff Help page (first, for
   steps) and this guide's Muse version, `docs/muse-guide.md` (what pages are
   for, how parts connect, the office's words). Read-only lookups: accounts,
@@ -408,6 +475,7 @@ questions, problems). Staff change the status; customers see it.
 | todo-reminders | every 15 min | To-do reminders when due. |
 | cw-now-shifts | every 15 min | Shift-start texts and "no checklist" pins. |
 | daily-reminders | daily | Price reviews, insurance reminders, other daily papers. |
+| ava-nightly | nightly, 3–4 am | Ava's data checks → "Ava" papers on the Pin Board; the owner's questions paper. |
 | email-blast | daily | Sends the next batch of blasts within the daily limit. |
 | tv-slideshow | hourly | Syncs the Google Drive slideshow folder. |
 | vehicle-mileage | daily | Mileage from Bouncie into Equipment. |
@@ -420,7 +488,7 @@ Markate (estimates, work orders, customers), Bouncie (vehicles), CompanyCam
 (photos, address prefill), Google Drive / Calendar / Sheets (slideshow,
 calendar, the old data), Vercel Blob (files and photos), Resend (email),
 Textbelt (text messages, with a send log and limits), OneSignal (push),
-a geocoding service (map points), and AI models for Muse and transcription.
+a geocoding service (map points), and AI models (Claude for Ava; Muse and transcription).
 
 ---
 
@@ -518,6 +586,18 @@ starts with a comment explaining its tables in more detail.
 | `activity_log` | Who changed what (staff, subs, customers). |
 | `tips_seen` | Which help tips each person already closed. |
 
+### Ava
+| Table | Holds |
+|---|---|
+| `ava_findings` | What the nightly check found, one open row per problem; resolved when gone. |
+| `ava_sub_scores` | Each sub's score once a day (for "dropped in 7 days"). |
+| `ava_nightly_runs` | Each nightly run: when, counts, problems. |
+| `ava_suggestions` | Notes Ava suggests and corrections, waiting for the owner. |
+| `ava_questions` | Questions asked of Ava and whether the guide had an answer. |
+| `ava_chat_summaries`, `ava_pushes`, `ava_person_settings` | Coming next: chat summaries, pushes, each person's brief time and quiet hours. |
+Notes (personal and company) are in `feature_settings`. Ava's own database
+search can't read the per-person tables.
+
 ### Outside connections
 | Table | Holds |
 |---|---|
@@ -546,6 +626,7 @@ photos). The names come from an older crew app that was removed in Dec 2026.
 |---|---|
 | **Account** | One customer location we clean. One manager and one sub each. |
 | **Active / Live** | An account we are cleaning now. A new account becomes Active when step 8 is done. |
+| **Customer mood** | How a customer seems to feel over the last 90 days (Customer insights card): Happy, Steady, Slipping, Unhappy or Quiet. |
 | **At risk** | 🟢 OK / 🟡 Watch / 🔴 At risk flag on an account, from complaints, days since last visit, the sub's score and check-in answers. |
 | **Board / Pin Board** | The shared office to-do wall; each person has a square. |
 | **Paper / pin** | One item on the Pin Board. |
@@ -581,7 +662,8 @@ photos). The names come from an older crew app that was removed in Dec 2026.
 | **Needs a match** | A Markate item the app could not tie to one account; a person picks it or skips it. |
 | **Dry run** | Runs the Markate extra-work import without saving, to check it. |
 | **Bouncie** | GPS trackers in company vehicles. |
-| **Muse** | The AI helper inside the CRM. |
+| **Ava** | The AI assistant inside the CRM (`/claude`), made with Claude. Each staff person's own. |
+| **Muse** | The old AI helper, being removed. |
 | **Recorder** | Record a meeting or call; Muse writes notes. |
 | **Email Blast** | One email to many accounts (Promotion or Service notice). |
 | **Time on site** | How long a cleaning takes at an account. |
@@ -646,7 +728,7 @@ purpose (for example, kept for old links).
   were not moved.
 - `docs/` holds older plans and specs (cutover runbook, data model from Oct 8,
   Crew Link and older crew-app specs). They describe the past, not today's app;
-  Ask Muse does not use them (it reads only `docs/muse-guide.md`).
+  Ava does not use them (she reads only this guide and the Help page).
 - Several features were never tested on a real phone or TV: HEIC/video crew
   uploads, TV code pairing on the Fire Stick, the idle logout, Plan my week's
   calendar.

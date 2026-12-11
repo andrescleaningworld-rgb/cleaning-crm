@@ -87,6 +87,8 @@ const nextConfig: NextConfig = {
   // ship that one file with its route.
   outputFileTracingIncludes: {
     "/api/ask-muse": ["./docs/muse-guide.md"],
+    // Ava's guide (lib/claude/guide.ts).
+    "/api/claude": ["./docs/crm-guide.md"],
   },
   // The Photos page asks Next's image resizer for small thumbnails of files
   // kept in Blob storage.
