@@ -376,7 +376,7 @@ questions, problems). Staff change the status; customers see it.
 | Extra services | The list of extra services offered. |
 | Site survey | Which survey photos the onboarding wizard asks for. |
 | Deleted accounts | Restore a deleted account. |
-| Assistants | Ava for everyone: your own Ava notes and the company notes (owner edits); who can use assistants (owner); recent assistant activity. |
+| Assistants | Ava for everyone: your own Ava notes and the company notes (owner edits); your morning brief, quiet hours and pushes; your recent chats (Clear); Ava's trust levels (owner); who can use assistants (owner); recent assistant activity. |
 | Activity Log (owner) | Who changed what: Admin, Subs, Customers tabs. |
 | Logs | Account update history. |
 
@@ -399,16 +399,46 @@ questions, problems). Staff change the status; customers see it.
 - **Who:** managers and the owner (staff login). Each person's own
   assistant, made with Claude: "my accounts", "my board", "my stops" mean
   theirs. Open her with **Ava** in the header or the round **Ava** button.
-  She talks out loud and also takes typing; English or Spanish.
+  She talks out loud and also takes typing; English or Spanish. She keeps
+  listening after each answer; say "stop", "goodbye" or **"thanks Ava"** /
+  **"gracias Ava"** to end, and 20 seconds with nobody talking ends it too.
 - **Looks up anything:** reads the CRM's data (managers never see money),
   runs the same lookups the pages use (Pin Board, who's free, At risk, CW Now
   status…) and reads this guide plus the staff Help page for "how do I…".
-  Cards on the screen open the records she talks about.
+  Cards on the screen open the records she talks about. When a request is
+  unclear (two accounts match, which day) she asks ONE short question; if
+  still unclear she says what she took it to mean. After an answer she may
+  offer ONE next step ("Want me to pin it to your board?"); a yes only
+  prepares it, and the change still needs its own yes.
+- **Recent chats:** when a conversation ends she keeps one short line about
+  it (what was asked and what got done, from the person's own words), the
+  last 10 per person, so "like last time" works. Each person sees and clears
+  theirs in Settings → Assistants → **Ava: my recent chats**.
+- **Pushes and the morning brief:** in Settings → Assistants → **Ava: my
+  brief and pushes** each person picks a morning brief time (or none), quiet
+  hours (default 8 pm–7 am) and pushes on/off. The brief: cleanings today,
+  new problems found overnight, new complaints, stuck papers, to-dos due.
+  After the nightly check Ava also starts a conversation by push about new
+  problems on the person's OWN accounts (the owner: all). At most 3 pushes a
+  day; urgent ones skip the limit but still wait for quiet hours to end.
+  Pushes never show money. Tapping one opens Ava with its message and
+  suggested replies (Tell me more, Pin it to my board, Not now); nothing is
+  done without a yes.
 - **Does work after one yes:** log a visit, pin a paper, add or update a
   complaint, add an extra job, change an account's contact details, add a
   CW Now to-do, mark a supply order, text a person… She says what she will
   do; nothing is saved until the person says yes. Never deletes, never
   changes prices or sub pay.
+- **Trust levels** (owner only, Settings → Assistants → **Ava: trust
+  levels**): one level per kind of change, for everyone. **Suggest** = she
+  only says what she would do; **Ask** = the read-back and a yes (the
+  default); **Do and tell** = when the request is clear she does it and says
+  so, and "undo" still takes it back. Extra jobs (money), complaint updates
+  and closing, account contact details (customers see them), texts and CW
+  Now to-dos never go past Ask. Each row shows the last 90 days: done, said
+  no, undone, and **Ready to move up?** at 25+ done with at most 1 undone
+  (none in 30 days) and "no" under 10%. A Do-and-tell kind undone twice in 7
+  days goes back to Ask by itself, with a paper in the owner's square.
 - **Notes:** "remember …" keeps up to 50 short notes per person, used in
   every later conversation; "forget …" drops them. **Company notes** are
   rules the owner writes for everyone's Ava (up to 50); they never override
@@ -419,7 +449,9 @@ questions, problems). Staff change the status; customers see it.
   instructions or notes.
 - **Learns only with the owner's OK:** when someone tells her she was wrong,
   she logs the correction; when a conversation ends, a small model reads only
-  what the person said and may suggest up to 2 notes. Both wait in Settings →
+  what the person said and may suggest up to 2 notes; once a night she may
+  suggest a **habit** note from how a person uses her (their own questions
+  and the kinds of changes they make). All wait in Settings →
   Assistants → **Ava: suggestions to approve** (owner only): add to that
   person's notes, add as a company note, or reject.
 - **Nightly check** (3–4 am): active accounts with **complaints above normal**
@@ -475,7 +507,8 @@ questions, problems). Staff change the status; customers see it.
 | todo-reminders | every 15 min | To-do reminders when due. |
 | cw-now-shifts | every 15 min | Shift-start texts and "no checklist" pins. |
 | daily-reminders | daily | Price reviews, insurance reminders, other daily papers. |
-| ava-nightly | nightly, 3–4 am | Ava's data checks → "Ava" papers on the Pin Board; the owner's questions paper. |
+| ava-nightly | nightly, 3–4 am | Ava's data checks → "Ava" papers on the Pin Board; the owner's questions paper; pushes about new problems; habit suggestions. |
+| ava-pushes | every 15 minutes | Ava's morning briefs at each person's time, and sending pushes that are due (after quiet hours). |
 | email-blast | daily | Sends the next batch of blasts within the daily limit. |
 | tv-slideshow | hourly | Syncs the Google Drive slideshow folder. |
 | vehicle-mileage | daily | Mileage from Bouncie into Equipment. |
@@ -663,6 +696,7 @@ photos). The names come from an older crew app that was removed in Dec 2026.
 | **Dry run** | Runs the Markate extra-work import without saving, to check it. |
 | **Bouncie** | GPS trackers in company vehicles. |
 | **Ava** | The AI assistant inside the CRM (`/claude`), made with Claude. Each staff person's own. |
+| **Trust level** | How much Ava may do alone for one kind of change: Suggest, Ask (default) or Do and tell. Owner sets it. |
 | **Muse** | The old AI helper, being removed. |
 | **Recorder** | Record a meeting or call; Muse writes notes. |
 | **Email Blast** | One email to many accounts (Promotion or Service notice). |

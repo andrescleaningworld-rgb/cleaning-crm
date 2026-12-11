@@ -14,6 +14,8 @@ import { useCallback, useEffect, useState } from "react";
 import { BigButton, Card, EmptyState, ErrorBox, Screen, SkeletonList, StatusPill, showToast } from "@/app/ui";
 import { formatCrewDateTime } from "@/lib/crewDateTime";
 import AvaNotes from "./ava-notes";
+import AvaMe from "./ava-me";
+import AvaTrust from "./ava-trust";
 import AvaOwner from "./ava-owner";
 
 type Person = {
@@ -167,7 +169,11 @@ export default function AssistantsPage() {
 
           <AvaNotes />
 
+          <AvaMe />
+
           {data.isOwner ? <AvaOwner /> : null}
+
+          {data.isOwner ? <AvaTrust /> : null}
 
           {data.isOwner && engine ? (
             <Card title="Which assistant" right={<StatusPill kind="done">{engine === "claude" ? "Ava" : "Muse"}</StatusPill>}>

@@ -14,6 +14,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAdminIdentity } from "@/lib/adminSession";
 import { actorFor, cancelPending, confirm, undo } from "@/lib/assistant/core";
 import { UNDO_HINT } from "@/lib/assistant/writes";
+import { demoteAfterUndos } from "@/lib/ava/trust";
+import { ownerSquares } from "@/lib/ava/nightly";
 
 const noStore = { headers: { "Cache-Control": "no-store" } };
 const ids = (value: unknown) => (Array.isArray(value) ? value : [value]).map((id) => String(id ?? "").trim().slice(0, 40)).filter(Boolean).slice(0, 10);
@@ -50,6 +52,8 @@ export async function POST(request: NextRequest) {
     if (op === "undo") {
       const actionId = ids(body.actionId)[0];
       const undone = await undo(actor, actionId);
+      // A "Do and tell" kind undone twice in 7 days goes back to "Ask" (and the owner gets a paper).
+      if (undone.ok) await demoteAfterUndos(ownerSquares).catch((error) => console.error("[claude act] trust:", error instanceof Error ? error.message : error));
       return NextResponse.json({ success: undone.ok, say: undone.say, done: [] }, { status: undone.ok ? 200 : undone.status, ...noStore });
     }
     return NextResponse.json({ success: false, say: "Unknown answer." }, { status: 400, ...noStore });
