@@ -344,7 +344,7 @@ type Announcement = { id: string; at: string; title: string; body: string };
 export const ANNOUNCEMENTS: Announcement[] = [
   {
     id: "2026-12-12-upgrade",
-    at: "2026-12-12T12:00:00Z", // Sat Dec 12, 7:00 AM New York
+    at: "2026-12-11T21:30:00Z", // Fri Dec 11, 4:30 PM New York (moved up from Sat 7 AM; sent once only)
     title: "Ava: upgrade is live!",
     body: "Ava upgrade is live! I'll now push you about new problems on your accounts (max 3 a day, nothing 8 PM–7 AM). Want a morning brief? Go to Settings → Assistants → 'Ava: my brief and pushes' and pick a time. You can turn pushes off there too. Say 'Thanks Ava' to end a hands-free chat.",
   },
