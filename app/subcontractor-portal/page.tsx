@@ -9,6 +9,7 @@ import SubInsurance from "./insurance";
 import SubOffers from "./offers";
 import ScheduleAsk from "./schedule-ask";
 import SubDocuments from "./documents";
+import SitePhotos from "./site-photos";
 import VisitCalendar from "./visit-calendar";
 import ScheduleVisit from "./schedule-visit";
 import SubScheduleTab from "./sub-schedule-tab";
@@ -1783,6 +1784,9 @@ export default function SubcontractorPortalPage() {
                       </p>
                     </div>
                   </div>
+
+                  {/* The setup wizard's photos the office shares with the team; only while this account is theirs. */}
+                  <SitePhotos accountId={getAccountId(selectedAccount)} lang={lang} />
 
                   <div className="mt-4 grid gap-2 sm:grid-cols-2">
                     <button

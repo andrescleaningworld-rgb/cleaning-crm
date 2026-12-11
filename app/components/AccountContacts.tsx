@@ -38,6 +38,7 @@ export default function AccountContacts({
   fallback = null,
   onMain,
   onReady,
+  onList,
 }: {
   accountId: string;
   accountName: string;
@@ -47,6 +48,8 @@ export default function AccountContacts({
   onMain?: (main: { name: string; phone: string; email: string }) => void;
   /** Called once the card is showing (so the page can drop its own contact lines). */
   onReady?: () => void;
+  /** Every contact after each load and change (the account Snapshot's Contact line). */
+  onList?: (contacts: Contact[]) => void;
 }) {
   const [state, setState] = useState<"loading" | "ready" | "off">("loading");
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -61,10 +64,11 @@ export default function AccountContacts({
     (list: Contact[], portal: boolean) => {
       setContacts(list);
       setPortalOn(portal);
+      onList?.(list);
       const main = list.find((contact) => contact.isMain);
       onMain?.({ name: main?.name ?? "", phone: main?.phone ?? "", email: main?.email ?? "" });
     },
-    [onMain]
+    [onMain, onList]
   );
 
   useEffect(() => {
@@ -77,6 +81,7 @@ export default function AccountContacts({
         if (body.success !== true || body.ready !== true) return setState("off");
         setContacts(body.contacts ?? []);
         setPortalOn(body.portalOn === true);
+        onList?.(body.contacts ?? []);
         setState("ready");
         onReady?.();
       })

@@ -198,7 +198,14 @@ export function setupSummary(facts: SetupFacts): SetupSummary {
 }
 
 /** One site survey photo: the small copy for the screen, the full photo on a tap. */
-export type SurveyPhoto = { id: number; url: string; thumbUrl: string; label: string };
+export type SurveyPhoto = {
+  id: number;
+  url: string;
+  thumbUrl: string;
+  label: string;
+  /** Not shown to the account's sub ("Hide from team"; lib/sitePhotos.ts). */
+  hiddenFromTeam: boolean;
+};
 
 /** Everything the wizard shows for one account (app/api/setup-wizard GET). */
 export type SetupWizardData = {
@@ -219,6 +226,8 @@ export type SetupWizardData = {
   /** Cleaning time can be saved (migration 050). */
   cleaningTimeReady: boolean;
   photosReady: boolean;
+  /** "Hide from team" can be saved (migration 118). */
+  teamPhotosReady: boolean;
   photos: SurveyPhoto[];
   /** The shot list from Settings, then "Anything else". */
   shots: string[];

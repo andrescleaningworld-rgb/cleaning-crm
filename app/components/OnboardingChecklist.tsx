@@ -519,6 +519,8 @@ function PhotosScreen({ wizard, accountId, accountName, busy, run, next }: Scree
   };
 
   const remove = (photo: SurveyPhoto) => void run(() => wizardPost({ action: "deletePhoto", accountId, photoId: photo.id }));
+  // "Hide from team": the sub assigned to the account sees the other photos in the sub portal.
+  const teamHide = (photo: SurveyPhoto, hidden: boolean) => void run(() => wizardPost({ action: "teamHide", accountId, photoId: photo.id, hidden }));
   const photosOf = (label: string) =>
     wizard.photos.filter((photo) => (label === ANYTHING_ELSE_SHOT ? !wizard.shots.slice(0, -1).includes(photo.label) : photo.label === label));
   const working = busy || uploading !== "";
@@ -561,6 +563,12 @@ function PhotosScreen({ wizard, accountId, accountName, busy, run, next }: Scree
                       <button type="button" disabled={working} onClick={() => remove(photo)} className="absolute right-1 top-1 rounded-full bg-white/95 px-3 py-1 text-base font-bold text-red-700 shadow disabled:opacity-50">
                         ✕ Delete
                       </button>
+                      {wizard.teamPhotosReady ? (
+                        <label className="mt-1 flex items-center justify-center gap-2 text-base font-bold text-slate-700">
+                          <input type="checkbox" className="h-5 w-5" disabled={working} checked={photo.hiddenFromTeam} onChange={(event) => teamHide(photo, event.target.checked)} />
+                          Hide from team
+                        </label>
+                      ) : null}
                     </div>
                   ))}
                   {!extra ? (

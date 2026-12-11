@@ -120,6 +120,18 @@ connects to.
   at-risk card, **Customer insights** card (see below), customer check-ins, CW Now card, photos, recordings, Muse
   **Summary**, portal access and **View as customer**, buttons to add a visit,
   complaint, sale, extra job, to-do or update (they return to the account).
+- **Snapshot Contact line** (under the schedule): the customer's main
+  contact's name and phone. Tap the number to call; **Text** opens a text
+  message. With more contacts it says **+1 more** (or +2…), which opens the
+  Contacts card. No name or phone saved: **Not on file · Add** (opens Edit
+  Account).
+- **Site photos for the sub:** the onboarding wizard's site survey photos
+  show to the sub assigned to the account right now, in the sub portal (My
+  Accounts → the account → **Site photos**). Each photo has a **Hide from
+  team** box in the wizard; photos labeled alarm, keys or code (alarma,
+  llaves, código) start hidden. When the account moves to another sub, the
+  old sub stops seeing them at once. The photos open only through the sub
+  portal login (no public links).
 - **Customer insights** (account page, active accounts, staff only): the
   customer's **mood** over the last 90 days (Happy / Steady / Slipping /
   Unhappy, or Quiet when there is nothing to go on) and whether it is getting
@@ -384,7 +396,8 @@ questions, problems). Staff change the status; customers see it.
 - **Who:** subs, logging in with their email.
 - **What they do:** answer new-account offers (step 3), set their **cleaning
   schedules** ("Please set the schedule for these accounts"), see their
-  accounts and the documents shared with them, upload their **COI**, review
+  accounts and the documents shared with them, the account's **Site photos**
+  (survey photos the office didn't hide from the team), upload their **COI**, review
   complaints about their work, see time on site per place, order supplies,
   see equipment, and (behind a switch) **My to-dos** from CW Now.
 
@@ -571,7 +584,7 @@ starts with a comment explaining its tables in more detail.
 ### Photos and files
 | Table | Holds |
 |---|---|
-| `photos`, `photo_index` | Photos (crew, staff, imported, CompanyCam) with account, date, location stamp, TV star. |
+| `photos`, `photo_index` | Photos (crew, staff, imported, CompanyCam) with account, date, location stamp, TV star; site survey photos also carry **Hide from team** (migration 118). |
 | `documents`, `document_sends` | Company documents and which sub got each one. |
 | `tv_slideshow_settings`, `tv_drive_slides` | TV slideshow timing and the Drive pictures. |
 

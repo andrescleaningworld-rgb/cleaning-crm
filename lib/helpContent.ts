@@ -247,6 +247,20 @@ const en: StaffHelpContent = {
 
     /* ---------- Daily: Accounts center ---------- */
     {
+      id: "account-call-contact",
+      group: "daily",
+      page: "Accounts center",
+      title: "Call or text the customer",
+      steps: [
+        "Open the account.",
+        "In the **Snapshot**, find **Contact** under the schedule.",
+        "Tap the phone number to call, or **Text** to send a text.",
+        "**+1 more** opens the Contacts card with everyone on the account.",
+        "It says **Not on file**? Tap **Add** and fill in the contact on Edit Account.",
+      ],
+      tip: "The number is the main contact's. To change who is main, use **Make main** on the Contacts card.",
+    },
+    {
       id: "account-insights",
       group: "daily",
       page: "Accounts center",
@@ -311,7 +325,7 @@ const en: StaffHelpContent = {
         "Open the account and tap **Onboarding checklist**.",
         "Answer one question at a time. Tap **Next**.",
         "Not done yet? Tap **Not yet** or **Skip for now**.",
-        "Take the site survey pictures when it asks.",
+        "Take the site survey pictures when it asks. The sub assigned to the account sees them in the sub portal; tick **Hide from team** on any they shouldn't see (alarm, keys and code photos start ticked).",
         "On **Cleaning schedule**, pick how often, the days and the time, then tap **Save schedule**. It is the same picker as Edit Account.",
       ],
       tip: "When everything is done, the account gets a gold **Ready to start** badge everywhere in the app.",
@@ -1357,6 +1371,20 @@ const es: StaffHelpContent = {
 
     /* ---------- Diario: Accounts center ---------- */
     {
+      id: "account-call-contact",
+      group: "daily",
+      page: "Accounts center",
+      title: "Llamar o mandar texto al cliente",
+      steps: [
+        "Abre la cuenta.",
+        "En el **Snapshot**, busca **Contact** debajo del horario.",
+        "Toca el número para llamar, o **Text** para mandar un texto.",
+        "**+1 more** abre la tarjeta Contacts con todas las personas de la cuenta.",
+        "¿Dice **Not on file**? Toca **Add** y llena el contacto en Edit Account.",
+      ],
+      tip: "El número es el del contacto principal. Para cambiar quién es el principal, usa **Make main** en la tarjeta Contacts.",
+    },
+    {
       id: "account-insights",
       group: "daily",
       page: "Accounts center",
@@ -1421,7 +1449,7 @@ const es: StaffHelpContent = {
         "Abre la cuenta y toca **Onboarding checklist**.",
         "Contesta una pregunta a la vez. Toca **Next**.",
         "¿Todavía no está? Toca **Not yet** o **Skip for now**.",
-        "Toma las fotos del sitio cuando lo pida.",
+        "Toma las fotos del sitio cuando lo pida. El sub asignado a la cuenta las ve en el sub portal; marca **Hide from team** en las que no debe ver (las de alarma, llaves y códigos ya vienen marcadas).",
         "En **Cleaning schedule**, elige cada cuánto, los días y la hora, y toca **Save schedule**. Es el mismo selector que en Edit Account.",
       ],
       tip: "Cuando todo está listo, la cuenta recibe un distintivo dorado **Ready to start** en toda la app.",

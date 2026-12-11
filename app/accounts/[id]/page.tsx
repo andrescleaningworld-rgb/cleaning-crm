@@ -44,7 +44,7 @@ import AccountRecordings from "@/app/components/recorder/AccountRecordings";
 import AccountCheckins from "./checkins";
 import TeamTodos from "./team-todos";
 import { CwNowAddSheet } from "@/app/board/cw-now-task";
-import AccountContacts from "../../components/AccountContacts";
+import AccountContacts, { type Contact } from "../../components/AccountContacts";
 import SupplyMode from "./supply-mode";
 import SiteStock from "./site-stock";
 import { PinButton, usePinInfo } from "../../components/pin-to-board";
@@ -328,6 +328,8 @@ export default function AccountDetailPage() {
     setAccount((current) => (current ? { ...current, contactPerson: main.name, contactName: main.name, phone: main.phone, contactPhone: main.phone, email: main.email, contactEmail: main.email } : current));
   }, []);
   const contactsReady = useCallback(() => setContactsOn(true), []);
+  // Every contact from the Contacts card: the Snapshot's Contact line shows the main one and "+N more".
+  const [contactList, setContactList] = useState<Contact[] | null>(null);
   const [subcontractors, setSubcontractors] = useState<Subcontractor[]>([]);
   const [loading, setLoading] = useState(true);
   // The old Team Hub tab was removed (Dec 2026, CW Now replaced it): the page
@@ -1130,13 +1132,7 @@ export default function AccountDetailPage() {
               <div className="ui-next-snapshot" data-account-snapshot>
                 <p className="ui-next-label">Snapshot</p>
                 <dl className="ui-details">
-                  {contactsOn ? null : (
-                    <>
-                      <Detail label="Contact Person" value={contactPerson} />
-                      <Detail label="Phone" value={phoneLink} />
-                      <Detail label="Email" value={contactEmail} />
-                    </>
-                  )}
+                  {contactsOn ? null : <Detail label="Email" value={contactEmail} />}
                   <Detail label="Start Date" value={startDate} />
                   {/* The schedule in words (Sub Schedules); tap to change it. The old text fields show only when there is none. */}
                   <AccountScheduleDetail
@@ -1150,6 +1146,22 @@ export default function AccountDetailPage() {
                         <Detail label="Cleaning Time" value={describeCleaningTime(account.cleaningTime) || "Not set"} />
                         <Detail label="Frequency" value={cleaningFrequency} />
                       </>
+                    }
+                  />
+                  {/* The customer's main contact: tap the number to call, Text to send a text. "+N more" opens the Contacts card. */}
+                  <Detail
+                    label="Contact"
+                    value={
+                      <SnapshotContact
+                        name={contactPerson === "N/A" ? "" : contactPerson}
+                        phone={hasContactPhone ? contactPhone : ""}
+                        others={contactList ? contactList.filter((c) => !c.isMain && (c.name.trim() || c.phone.trim() || c.email.trim())).length : 0}
+                        onMore={() => {
+                          setShowMore(true);
+                          window.setTimeout(() => document.getElementById("account-contacts")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                        }}
+                        editHref={`/accounts/${accountIdForUrl}/edit`}
+                      />
                     }
                   />
                   <TimeOnSiteDetail accountId={getAccountId(account, rawAccountIdFromUrl)} />
@@ -1280,7 +1292,9 @@ export default function AccountDetailPage() {
               </div>
   
               {/* Everyone on this account. One contact shows simply; two or more show as a list with roles. */}
-              <AccountContacts accountId={thisAccountId} accountName={accountName} onMain={followMainContact} onReady={contactsReady} />
+              <div id="account-contacts">
+                <AccountContacts accountId={thisAccountId} accountName={accountName} onMain={followMainContact} onReady={contactsReady} onList={setContactList} />
+              </div>
   
               <Card title="Notes">
                 <p className="ui-card-text">Internal account notes.</p>
@@ -1635,6 +1649,45 @@ export default function AccountDetailPage() {
         </div>
       )}
     </>
+  );
+}
+
+/** The Snapshot's Contact line: name, the phone (tap to call) and a small Text link; "Not on file · Add" when there is neither. */
+function SnapshotContact({ name, phone, others, onMore, editHref }: { name: string; phone: string; others: number; onMore: () => void; editHref: string }) {
+  if (!name && !phone) {
+    return (
+      <span>
+        <span className="ui-muted">Not on file</span> ·{" "}
+        <a className="ui-link" href={editHref}>
+          Add
+        </a>
+      </span>
+    );
+  }
+  const digits = phone.replace(/[^0-9+]/g, "");
+  return (
+    <span>
+      {name || <span className="ui-muted">No name</span>}
+      {phone ? (
+        <>
+          {" · "}
+          <a className="ui-link" href={`tel:${digits}`}>
+            {phone}
+          </a>{" "}
+          <a className="ui-link" href={`sms:${digits}`} style={{ fontSize: "0.85em" }}>
+            Text
+          </a>
+        </>
+      ) : null}
+      {others > 0 ? (
+        <>
+          {" "}
+          <button type="button" className="ui-link" onClick={onMore} style={{ background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit" }}>
+            +{others} more
+          </button>
+        </>
+      ) : null}
+    </span>
   );
 }
 

@@ -14,6 +14,8 @@ import { doneStepsOf, FLOW_STEPS, isFlowStep, type FlowStep } from "@/lib/accoun
 import { listContacts, saveContact } from "@/lib/pg/account-contacts";
 import { getFeatureSetting } from "@/lib/pg/feature-settings";
 import { SPECIAL_EQUIPMENT_ITEM } from "@/lib/onboardingChecklist";
+import { isHiddenFromTeam } from "@/lib/sitePhotos";
+import { teamPhotosReady } from "@/lib/pg/site-photos";
 import {
   ANYTHING_ELSE_SHOT,
   TAP_STEPS,
@@ -202,7 +204,7 @@ export async function getSetupWizard(accountId: string): Promise<SetupWizardData
   const facts = (await setupFactsFor([id])).get(id);
   if (!facts) return null;
   const sql = getSql();
-  const [rows, checklist, contacts, photosOn, shots] = await Promise.all([
+  const [rows, checklist, contacts, photosOn, shots, teamOn] = await Promise.all([
     typed<{ account_name: string; monthly_revenue_raw: string; sub_price_per_cleaning: string | number | null; has_key: string; contact_name: string; email: string; time_ready: boolean }[]>(sql`
       SELECT account_name, monthly_revenue_raw, sub_price_per_cleaning, has_key, contact_name, email, (to_jsonb(accounts) ? 'cleaning_time') AS time_ready
       FROM accounts WHERE id = ${id} LIMIT 1
@@ -211,15 +213,16 @@ export async function getSetupWizard(accountId: string): Promise<SetupWizardData
     listContacts(id).catch(() => null),
     surveyPhotosReady(),
     getFeatureSetting("surveyShots").catch(() => null),
+    teamPhotosReady(),
   ]);
   const row = rows[0];
   const billing = (contacts ?? []).find((contact) => !contact.isMain && contact.role.toLowerCase() === "billing");
   const photos = photosOn
     ? ((await sql`
-        SELECT id, url, thumb_url, caption FROM photo_index
+        SELECT id, url, thumb_url, caption, (to_jsonb(photo_index) -> 'hidden_from_team') AS hidden FROM photo_index
         WHERE kind = 'Site survey' AND account_id = ${id}
         ORDER BY taken_at ASC, id ASC
-      `) as { id: number | string; url: string; thumb_url: string; caption: string }[])
+      `) as { id: number | string; url: string; thumb_url: string; caption: string; hidden: boolean | null }[])
     : [];
   return {
     accountId: id,
@@ -237,7 +240,14 @@ export async function getSetupWizard(accountId: string): Promise<SetupWizardData
     },
     cleaningTimeReady: row?.time_ready === true,
     photosReady: photosOn,
-    photos: photos.map((photo) => ({ id: Number(photo.id), url: photo.url, thumbUrl: clean(photo.thumb_url) || photo.url, label: clean(photo.caption) })),
+    teamPhotosReady: teamOn,
+    photos: photos.map((photo) => ({
+      id: Number(photo.id),
+      url: photo.url,
+      thumbUrl: clean(photo.thumb_url) || photo.url,
+      label: clean(photo.caption),
+      hiddenFromTeam: isHiddenFromTeam(typeof photo.hidden === "boolean" ? photo.hidden : null, clean(photo.caption)),
+    })),
     shots: [...(shots?.labels ?? []), ANYTHING_ELSE_SHOT],
   };
 }
@@ -286,7 +296,7 @@ export async function addSurveyPhoto(input: { accountId: string; accountName: st
             ${`/accounts/${input.accountId}`}, ${input.by}, now(), true, ${label}, ${thumb?.url ?? ""})
     RETURNING id
   `) as { id: number | string }[];
-  return { id: Number(rows[0]?.id), url: full.url, thumbUrl: thumb?.url ?? full.url, label };
+  return { id: Number(rows[0]?.id), url: full.url, thumbUrl: thumb?.url ?? full.url, label, hiddenFromTeam: isHiddenFromTeam(null, label) };
 }
 
 /** A wrong shot: off the Photos list, and its files out of storage. Only a site survey photo of this account. */

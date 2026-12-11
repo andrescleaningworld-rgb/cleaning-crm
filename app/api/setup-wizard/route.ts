@@ -12,6 +12,7 @@
 // POST { action: "equipment", accountId, note }       "Special equipment?"
 // POST { action: "billing", accountId, name, email }  the billing contact (if different)
 // POST { action: "deletePhoto", accountId, photoId }
+// POST { action: "teamHide", accountId, photoId, hidden }   "Hide from team" (migration 118)
 // POST multipart { accountId, label, full, thumb }    one site survey photo
 
 import { NextRequest, NextResponse } from "next/server";
@@ -22,6 +23,7 @@ import { syncFlowToDos } from "@/lib/pg/flow-todos";
 import { setAccountSupplyMode, supplyControlReady } from "@/lib/pg/supply-control";
 import { addSurveyPhoto, deleteSurveyPhoto, getSetupWizard, activeAccountIds, readyToStartAccountIds, setBillingContact, setSpecialEquipment, setTick } from "@/lib/pg/setup-wizard";
 import { TAP_STEPS, type SupplyMode, type TapStep } from "@/lib/setupWizard";
+import { setHiddenFromTeam } from "@/lib/pg/site-photos";
 
 export const maxDuration = 60;
 
@@ -122,6 +124,13 @@ export async function POST(request: NextRequest) {
 
     if (action === "billing") {
       await setBillingContact(accountId, clean(body.name), clean(body.email), by);
+      return NextResponse.json({ success: true }, noStore);
+    }
+
+    if (action === "teamHide") {
+      const photoId = Number(body.photoId);
+      if (!Number.isFinite(photoId)) return refuse("Which photo?");
+      await setHiddenFromTeam(accountId, photoId, body.hidden === true);
       return NextResponse.json({ success: true }, noStore);
     }
 
