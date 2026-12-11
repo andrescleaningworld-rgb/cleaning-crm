@@ -121,7 +121,7 @@ export type NightlyResult = {
   takenDown: number;
   questions: { total: number; gaps: number } | null;
   /** After a real run: pushes Ava queued to start conversations (step 6), habit notes suggested (step 4). */
-  pushes?: { queued: number; dropped: number };
+  pushes?: { queued: number; dropped: number; firstNight?: boolean };
   habits?: number;
   errors: string[];
 };

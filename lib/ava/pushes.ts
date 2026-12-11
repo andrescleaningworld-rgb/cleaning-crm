@@ -140,7 +140,7 @@ export async function queuePush(push: NewPush, at: Date = new Date()): Promise<Q
   else if (!push.urgent) {
     const day = nyClock(sendAfter).day;
     const rows = (await sql`
-      SELECT count(*)::int AS n FROM ava_pushes WHERE person_account_id = ${person.managerAccountId} AND NOT urgent
+      SELECT count(*)::int AS n FROM ava_pushes WHERE person_account_id = ${person.managerAccountId} AND NOT urgent AND topic NOT LIKE 'announce:%'
         AND status IN ('queued', 'sending', 'sent') AND (send_after AT TIME ZONE 'America/New_York')::date = ${day}::date
     `) as { n: number }[];
     if ((rows[0]?.n ?? 0) >= MAX_PUSHES_PER_DAY) [status, reason] = ["dropped", `daily limit (${MAX_PUSHES_PER_DAY}) reached`];
@@ -280,9 +280,10 @@ const CHECK_PROBLEM: Record<string, string> = {
  * push yet. Each person gets their own (managers: only their accounts). The
  * no-visit list is left to the Pin Board paper (it is long and slow-moving).
  */
-export async function startConversations(hours = 3, at: Date = new Date()): Promise<{ queued: number; dropped: number }> {
+export async function startConversations(hours = 3, at: Date = new Date()): Promise<{ queued: number; dropped: number; firstNight?: boolean }> {
   const out = { queued: 0, dropped: 0 };
   if (!(await avaTablesReady())) return out;
+  if (await firstQuietNight(at)) return { ...out, firstNight: true };
   const findings = (await getSql()`
     SELECT f.id::int AS id, f.check_key, f.subject_name, f.detail, f.manager_staff_ids, f.urgent FROM ava_findings f
     WHERE f.resolved_at IS NULL AND f.check_key <> 'no-visit' AND f.first_found_at > ${at.toISOString()}::timestamptz - make_interval(hours => ${hours})
@@ -314,6 +315,70 @@ export async function startConversations(hours = 3, at: Date = new Date()): Prom
   return out;
 }
 
+/**
+ * The first real nightly run after pushes went live records every problem it
+ * finds (as always) but sends no pushes about them: they were there before
+ * Ava could push. Problems first found on later nights push as usual. The
+ * date of that first run is kept in feature_settings "ava-pushes-started".
+ * True only for that one run.
+ */
+async function firstQuietNight(at: Date): Promise<boolean> {
+  const rows = (await getSql()`
+    INSERT INTO feature_settings (key, value, updated_by, updated_at)
+    VALUES ('ava-pushes-started', ${JSON.stringify({ firstNight: at.toISOString() })}::jsonb, 'Ava', now())
+    ON CONFLICT (key) DO NOTHING
+    RETURNING key
+  `) as unknown[];
+  return rows.length > 0;
+}
+
+/* ---------- one-time announcements ---------- */
+
+type Announcement = { id: string; at: string; title: string; body: string };
+
+/**
+ * One-time pushes from Ava to everyone with Ava access, sent once at the set
+ * time (New York) by the ava-pushes cron. They skip the 3-a-day limit; quiet
+ * hours and "pushes off" still hold. Late by more than 6 hours: not sent.
+ */
+export const ANNOUNCEMENTS: Announcement[] = [
+  {
+    id: "2026-12-12-upgrade",
+    at: "2026-12-12T12:00:00Z", // Sat Dec 12, 7:00 AM New York
+    title: "Ava: upgrade is live!",
+    body: "Ava upgrade is live! I'll now push you about new problems on your accounts (max 3 a day, nothing 8 PM–7 AM). Want a morning brief? Go to Settings → Assistants → 'Ava: my brief and pushes' and pick a time. You can turn pushes off there too. Say 'Thanks Ava' to end a hands-free chat.",
+  },
+];
+
+const ANNOUNCE_LATE_HOURS = 6;
+
+export async function queueAnnouncements(at: Date = new Date(), list: Announcement[] = ANNOUNCEMENTS): Promise<number> {
+  const due = list.filter((a) => at.getTime() >= Date.parse(a.at) && at.getTime() < Date.parse(a.at) + ANNOUNCE_LATE_HOURS * 3600_000);
+  if (due.length === 0 || !(await avaTablesReady())) return 0;
+  const sql = getSql();
+  const people = await avaPeople();
+  let queued = 0;
+  for (const a of due) {
+    const topic = `announce:${a.id}`;
+    for (const actor of people) {
+      const done = (await sql`SELECT 1 FROM ava_pushes WHERE person_account_id = ${actor.managerAccountId} AND topic = ${topic} LIMIT 1`) as unknown[];
+      if (done.length) continue;
+      const settings = await getPersonSettings(actor.managerAccountId);
+      const sendAfter = quietEndsAt(settings, at);
+      const [status, reason] = !settings.pushesOn ? ["dropped", "pushes are off"] : !actor.staffId ? ["dropped", "no Staff ID to send to"] : ["queued", sendAfter > at ? "waiting for quiet hours to end" : ""];
+      const rows = (await sql`
+        INSERT INTO ava_pushes (person_account_id, staff_id, kind, topic, title, body, finding_id, urgent, status, reason, send_after)
+        VALUES (${actor.managerAccountId}, ${actor.staffId}, 'start', ${topic}, ${clip(a.title, 60)}, ${clip(a.body, 400)}, NULL, false, ${status}, ${reason}, ${sendAfter.toISOString()})
+        RETURNING id
+      `) as { id: number | string }[];
+      const id = Number(rows[0]?.id);
+      await sql`UPDATE ava_pushes SET url = ${`/claude?push=${id}`} WHERE id = ${id}`;
+      if (status === "queued") queued += 1;
+    }
+  }
+  return queued;
+}
+
 /* ---------- opening a push ---------- */
 
 export type OpenedPush = { id: number; kind: "brief" | "start"; title: string; body: string; replies: { en: string[]; es: string[] } };
@@ -321,6 +386,7 @@ export type OpenedPush = { id: number; kind: "brief" | "start"; title: string; b
 /** The suggested replies under a push. Tapping one sends it to Ava like spoken words; "Not now" just closes it. */
 export function pushReplies(kind: "brief" | "start", topic: string): { en: string[]; es: string[] } {
   if (kind === "brief") return { en: ["Go over my day", "What's on my board?", "New complaints", "Not now"], es: ["Repasa mi día", "¿Qué hay en mi tablero?", "Quejas nuevas", "Ahora no"] };
+  if (topic.startsWith("announce:")) return { en: ["What's new?", "Not now"], es: ["¿Qué hay de nuevo?", "Ahora no"] };
   if (topic.startsWith("findings:")) return { en: ["Go over them", "Pin them to my board", "Not now"], es: ["Repásalos", "Ponlos en mi tablero", "Ahora no"] };
   return { en: ["Tell me more", "Pin it to my board", "Not now"], es: ["Cuéntame más", "Ponlo en mi tablero", "Ahora no"] };
 }

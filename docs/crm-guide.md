@@ -436,7 +436,12 @@ questions, problems). Staff change the status; customers see it.
   day; urgent ones skip the limit but still wait for quiet hours to end.
   Pushes never show money. Tapping one opens Ava with its message and
   suggested replies (Tell me more, Pin it to my board, Not now); nothing is
-  done without a yes.
+  done without a yes. The first real nightly run after pushes started only
+  recorded the problems that were already there (papers as usual, no
+  pushes); since then only newly found problems push. Ava can also send a
+  one-time announcement to everyone (for example "Ava upgrade is live"); it
+  doesn't count toward the 3 a day, and quiet hours and pushes off still
+  hold.
 - **Does work after one yes:** log a visit, pin a paper, add or update a
   complaint, add an extra job, change an account's contact details, add a
   CW Now to-do, mark a supply order, text a person… She says what she will
@@ -640,7 +645,7 @@ starts with a comment explaining its tables in more detail.
 | `ava_nightly_runs` | Each nightly run: when, counts, problems. |
 | `ava_suggestions` | Notes Ava suggests and corrections, waiting for the owner. |
 | `ava_questions` | Questions asked of Ava and whether the guide had an answer. |
-| `ava_chat_summaries`, `ava_pushes`, `ava_person_settings` | Coming next: chat summaries, pushes, each person's brief time and quiet hours. |
+| `ava_chat_summaries`, `ava_pushes`, `ava_person_settings` | Chat summaries (last 10 per person), every push Ava queued or sent (briefs, new problems, announcements), each person's brief time, quiet hours and pushes on/off. |
 Notes (personal and company) are in `feature_settings`. Ava's own database
 search can't read the per-person tables.
 

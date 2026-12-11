@@ -150,7 +150,7 @@ const en: StaffHelpContent = {
         "Set your quiet hours (**Quiet from** and **Until**). Nothing comes during them.",
         "Tap **Save**. When a push comes, tap it: Ava opens with the message and buttons like **Tell me more** or **Not now**.",
       ],
-      tip: "At most 3 pushes a day, and only about your own accounts. Turn them all off with **Send me pushes from Ava**.",
+      tip: "At most 3 pushes a day, only about new problems on your own accounts (a rare announcement from Ava doesn't count). Turn them all off with **Send me pushes from Ava**.",
       link: { href: "/settings/assistants", label: "Open Assistants" },
     },
     {
@@ -1304,7 +1304,7 @@ const es: StaffHelpContent = {
         "Pon tus horas de silencio (**Quiet from** y **Until**). No llega nada en esas horas.",
         "Toca **Save**. Cuando llegue un aviso, tócalo: Ava se abre con el mensaje y botones como **Tell me more** o **Not now**.",
       ],
-      tip: "Máximo 3 avisos al día, y solo de tus propias cuentas. Apágalos todos con **Send me pushes from Ava**.",
+      tip: "Máximo 3 avisos al día, solo de problemas nuevos en tus propias cuentas (un anuncio de Ava de vez en cuando no cuenta). Apágalos todos con **Send me pushes from Ava**.",
       link: { href: "/settings/assistants", label: "Abrir Assistants" },
     },
     {

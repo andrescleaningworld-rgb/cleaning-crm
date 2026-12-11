@@ -52,7 +52,7 @@
     },
     {
       "path": "/api/cron/ava-pushes",
-      "schedule": "5,20,35,50 * * * *"
+      "schedule": "0,15,30,45 * * * *"
     }
   ]
 }
